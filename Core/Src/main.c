@@ -4,8 +4,6 @@ UART_HandleTypeDef huart1;
 /* USER CODE BEGIN PV */
 static const uint16_t servo_pulse_us[] = {1500U, 1300U, 1500U, 1700U};
 static volatile uint32_t stepper_completed_moves = 0U;
-/* CLion watch: 0 = waiting, 1..4 = one motor, 5 = all four. */
-static volatile uint32_t stepper_test_stage = 0U;
 /* USER CODE END PV */
 
 void SystemClock_Config(void);
@@ -39,13 +37,14 @@ typedef struct {
   uint16_t half_period_ms;   /* Time high and time low, at least 1 ms for a moving axis. */
 } StepperCommand;
 
-/* Columns are M1, M2, M3, M4. Each row is followed by its exact reverse. */
-static const StepperCommand test_moves[][STEPPER_COUNT] = {
-  {[0] = {200, 5U}},
-  {[1] = {200, 5U}},
-  {[2] = {200, 5U}},
-  {[3] = {200, 5U}},
-  {{200, 5U}, {-160, 6U}, {120, 8U}, {-100, 10U}},
+/* Four axes start and reverse together. The sign is the outbound DIR. */
+#define TEST_PULSES_PER_LEG 200
+#define TEST_HALF_PERIOD_MS 5U
+static const StepperCommand simultaneous_move[STEPPER_COUNT] = {
+  { TEST_PULSES_PER_LEG, TEST_HALF_PERIOD_MS},  /* M1 */
+  {-TEST_PULSES_PER_LEG, TEST_HALF_PERIOD_MS},  /* M2 */
+  { TEST_PULSES_PER_LEG, TEST_HALF_PERIOD_MS},  /* M3 */
+  {-TEST_PULSES_PER_LEG, TEST_HALF_PERIOD_MS},  /* M4 */
 };
 
 static void WritePin(OutputPin pin, GPIO_PinState level)
@@ -154,18 +153,6 @@ static void Stepper_Move(const StepperCommand commands[], int32_t direction_sign
   ++stepper_completed_moves;
 }
 
-static void Stepper_RoundTrip(const StepperCommand commands[])
-{
-  Stepper_SetEnabled(commands, GPIO_PIN_SET);
-  HAL_Delay(10U);  /* D36A wake-up. */
-  Stepper_Move(commands, 1);
-  HAL_Delay(1000U);
-  Stepper_Move(commands, -1);
-  HAL_Delay(500U);  /* Let the rotor settle before releasing holding torque. */
-  Stepper_SetEnabled(commands, GPIO_PIN_RESET);
-  HAL_Delay(500U);
-}
-
 static void Servo_PWM_Start(void)
 {
   __HAL_RCC_GPIOA_CLK_ENABLE();
@@ -245,7 +232,8 @@ int main(void)
   /* USER CODE BEGIN 2 */
   Stepper_Init();
   Servo_PWM_Start();
-  HAL_Delay(1000U);
+  Stepper_SetEnabled(simultaneous_move, GPIO_PIN_SET);
+  HAL_Delay(10U);  /* Wake both D36A boards before starting the first move. */
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -255,13 +243,8 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-    for (uint32_t stage = 0U; stage < sizeof(test_moves) / sizeof(test_moves[0]); ++stage)
-    {
-      stepper_test_stage = stage + 1U;
-      Stepper_RoundTrip(test_moves[stage]);
-    }
-    stepper_test_stage = 0U;
-    HAL_Delay(2000U);
+    Stepper_Move(simultaneous_move, 1);
+    Stepper_Move(simultaneous_move, -1);
   }
   /* USER CODE END 3 */
 }
