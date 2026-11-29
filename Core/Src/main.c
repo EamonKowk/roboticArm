@@ -4,6 +4,8 @@ UART_HandleTypeDef huart1;
 /* USER CODE BEGIN PV */
 static const uint16_t servo_pulse_us[] = {1500U, 1300U, 1500U, 1700U};
 static volatile uint32_t stepper_completed_moves = 0U;
+/* CLion watch: 0 = waiting, 1..4 = one motor, 5 = all four. */
+static volatile uint32_t stepper_test_stage = 0U;
 /* USER CODE END PV */
 
 void SystemClock_Config(void);
@@ -11,53 +13,157 @@ static void MX_GPIO_Init(void);
 static void MX_USART1_UART_Init(void);
 
 /* USER CODE BEGIN 0 */
-/* D36A: STEP and DIR on GPIOC; active-high enables on GPIOD. */
-#define STEP_A GPIO_PIN_6
-#define DIR_A  GPIO_PIN_7
-#define STEP_B GPIO_PIN_8
-#define DIR_B  GPIO_PIN_9
-#define EN_A   GPIO_PIN_6
-#define EN_B   GPIO_PIN_7
+#define STEPPER_COUNT 4U
+
+typedef struct {
+  GPIO_TypeDef *port;
+  uint16_t pin;
+} OutputPin;
+
+typedef struct {
+  OutputPin step;
+  OutputPin dir;
+  OutputPin en;
+} StepperPins;
+
+/* Wiring order: STEP, DIR, EN. EN is active high on both D36A boards. */
+static const StepperPins steppers[STEPPER_COUNT] = {
+  {{GPIOC, GPIO_PIN_6}, {GPIOC, GPIO_PIN_7}, {GPIOD, GPIO_PIN_6}}, /* board 1, A */
+  {{GPIOC, GPIO_PIN_8}, {GPIOC, GPIO_PIN_9}, {GPIOD, GPIO_PIN_7}}, /* board 1, B */
+  {{GPIOF, GPIO_PIN_6}, {GPIOC, GPIO_PIN_0}, {GPIOE, GPIO_PIN_3}}, /* board 2, A */
+  {{GPIOF, GPIO_PIN_7}, {GPIOC, GPIO_PIN_1}, {GPIOE, GPIO_PIN_2}}, /* board 2, B */
+};
+
+typedef struct {
+  int16_t pulses;            /* Sign selects DIR. Zero leaves this axis idle. */
+  uint16_t half_period_ms;   /* Time high and time low, at least 1 ms for a moving axis. */
+} StepperCommand;
+
+/* Columns are M1, M2, M3, M4. Each row is followed by its exact reverse. */
+static const StepperCommand test_moves[][STEPPER_COUNT] = {
+  {[0] = {200, 5U}},
+  {[1] = {200, 5U}},
+  {[2] = {200, 5U}},
+  {[3] = {200, 5U}},
+  {{200, 5U}, {-160, 6U}, {120, 8U}, {-100, 10U}},
+};
+
+static void WritePin(OutputPin pin, GPIO_PinState level)
+{
+  HAL_GPIO_WritePin(pin.port, pin.pin, level);
+}
+
+static void InitOutputLow(OutputPin pin)
+{
+  GPIO_InitTypeDef config = {0};
+  config.Pin = pin.pin;
+  config.Mode = GPIO_MODE_OUTPUT_PP;
+  config.Pull = GPIO_NOPULL;
+  config.Speed = GPIO_SPEED_FREQ_LOW;
+  WritePin(pin, GPIO_PIN_RESET);
+  HAL_GPIO_Init(pin.port, &config);
+}
+
 static void Stepper_Init(void)
 {
   __HAL_RCC_GPIOC_CLK_ENABLE();
   __HAL_RCC_GPIOD_CLK_ENABLE();
+  __HAL_RCC_GPIOE_CLK_ENABLE();
+  __HAL_RCC_GPIOF_CLK_ENABLE();
 
-  /* Set the output latches before enabling the GPIO drivers. */
-  HAL_GPIO_WritePin(GPIOD, EN_A | EN_B, GPIO_PIN_RESET);
-  HAL_GPIO_WritePin(GPIOC, STEP_A | DIR_A | STEP_B | DIR_B, GPIO_PIN_RESET);
-
-  GPIO_InitTypeDef pin = {0};
-  pin.Mode = GPIO_MODE_OUTPUT_PP;
-  pin.Pull = GPIO_NOPULL;
-  pin.Speed = GPIO_SPEED_FREQ_LOW;
-  pin.Pin = EN_A | EN_B;
-  HAL_GPIO_Init(GPIOD, &pin);
-  pin.Pin = STEP_A | DIR_A | STEP_B | DIR_B;
-  HAL_GPIO_Init(GPIOC, &pin);
+  for (uint32_t i = 0U; i < STEPPER_COUNT; ++i)
+  {
+    InitOutputLow(steppers[i].en);
+    InitOutputLow(steppers[i].step);
+    InitOutputLow(steppers[i].dir);
+  }
 }
 
-static void Stepper_Move(uint16_t step_pins, uint16_t dir_pins, GPIO_PinState direction)
+static void Stepper_SetEnabled(const StepperCommand commands[], GPIO_PinState level)
 {
-  HAL_GPIO_WritePin(GPIOC, dir_pins, direction);
-  HAL_Delay(5U);  /* Allow DIR to settle before the first rising edge. */
-
-  for (uint32_t pulse = 0U; pulse < 200U; ++pulse)
+  for (uint32_t i = 0U; i < STEPPER_COUNT; ++i)
   {
-    HAL_GPIO_WritePin(GPIOC, step_pins, GPIO_PIN_SET);
-    HAL_Delay(4U);
-    HAL_GPIO_WritePin(GPIOC, step_pins, GPIO_PIN_RESET);
-    HAL_Delay(4U);
+    if (commands[i].pulses != 0)
+    {
+      WritePin(steppers[i].en, level);
+    }
+  }
+}
+
+static void Stepper_Move(const StepperCommand commands[], int32_t direction_sign)
+{
+  struct {
+    uint32_t last_edge_ms;
+    uint16_t pulses_left;
+    GPIO_PinState level;
+  } axes[STEPPER_COUNT] = {0};
+  uint32_t moving = 0U;
+
+  for (uint32_t i = 0U; i < STEPPER_COUNT; ++i)
+  {
+    int32_t steps = commands[i].pulses * direction_sign;
+    if (steps == 0)
+    {
+      continue;
+    }
+    WritePin(steppers[i].dir, steps > 0 ? GPIO_PIN_SET : GPIO_PIN_RESET);
+    axes[i].pulses_left = (uint16_t)(steps > 0 ? steps : -steps);
+    ++moving;
+  }
+  if (moving == 0U)
+  {
+    return;
   }
 
+  HAL_Delay(5U);  /* DIR setup before the first rising edge. */
+  uint32_t start_ms = HAL_GetTick();
+  for (uint32_t i = 0U; i < STEPPER_COUNT; ++i)
+  {
+    if (axes[i].pulses_left != 0U)
+    {
+      axes[i].last_edge_ms = start_ms;
+      axes[i].level = GPIO_PIN_SET;
+      WritePin(steppers[i].step, GPIO_PIN_SET);
+    }
+  }
+
+  /* SysTick wakes the CPU every millisecond. Each axis has its own pulse train. */
+  while (moving != 0U)
+  {
+    __WFI();
+    uint32_t now = HAL_GetTick();
+    for (uint32_t i = 0U; i < STEPPER_COUNT; ++i)
+    {
+      if (axes[i].pulses_left == 0U || now - axes[i].last_edge_ms < commands[i].half_period_ms)
+      {
+        continue;
+      }
+      axes[i].last_edge_ms = now;
+      axes[i].level = (axes[i].level == GPIO_PIN_SET) ? GPIO_PIN_RESET : GPIO_PIN_SET;
+      WritePin(steppers[i].step, axes[i].level);
+      if (axes[i].level == GPIO_PIN_RESET)
+      {
+        /* Finish on a falling edge so the final pulse has its full high time. */
+        if (--axes[i].pulses_left == 0U)
+        {
+          --moving;
+        }
+      }
+    }
+  }
   ++stepper_completed_moves;
 }
-static void Stepper_RoundTrip(uint16_t step_pins, uint16_t dir_pins)
+
+static void Stepper_RoundTrip(const StepperCommand commands[])
 {
-  Stepper_Move(step_pins, dir_pins, GPIO_PIN_SET);
+  Stepper_SetEnabled(commands, GPIO_PIN_SET);
+  HAL_Delay(10U);  /* D36A wake-up. */
+  Stepper_Move(commands, 1);
   HAL_Delay(1000U);
-  Stepper_Move(step_pins, dir_pins, GPIO_PIN_RESET);
-  HAL_Delay(1000U);
+  Stepper_Move(commands, -1);
+  HAL_Delay(500U);  /* Let the rotor settle before releasing holding torque. */
+  Stepper_SetEnabled(commands, GPIO_PIN_RESET);
+  HAL_Delay(500U);
 }
 
 static void Servo_PWM_Start(void)
@@ -140,8 +246,6 @@ int main(void)
   Stepper_Init();
   Servo_PWM_Start();
   HAL_Delay(1000U);
-  HAL_GPIO_WritePin(GPIOD, EN_A | EN_B, GPIO_PIN_SET);
-  HAL_Delay(10U);  /* Allow the driver to wake up. */
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -151,9 +255,13 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-    Stepper_RoundTrip(STEP_A, DIR_A);
-    Stepper_RoundTrip(STEP_B, DIR_B);
-    Stepper_RoundTrip(STEP_A | STEP_B, DIR_A | DIR_B);
+    for (uint32_t stage = 0U; stage < sizeof(test_moves) / sizeof(test_moves[0]); ++stage)
+    {
+      stepper_test_stage = stage + 1U;
+      Stepper_RoundTrip(test_moves[stage]);
+    }
+    stepper_test_stage = 0U;
+    HAL_Delay(2000U);
   }
   /* USER CODE END 3 */
 }
