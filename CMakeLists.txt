@@ -45,6 +45,11 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 # Add sources to executable
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user sources here
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/arm_config.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/arm_ik.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/arm_bt.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/arm_robot.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/arm_comm.c
 )
 
 # Add include paths
