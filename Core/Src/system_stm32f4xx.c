@@ -1,26 +1,7 @@
 /**
-  ******************************************************************************
-  * @file    system_stm32f4xx.c
-  * @author  MCD Application Team
-  * @brief   CMSIS Cortex-M4 Device Peripheral Access Layer System Source File.
-  *
-  *   This file provides two functions and one global variable to be called from 
-  *   user application:
-  *      - SystemInit(): This function is called at startup just after reset and 
-  *                      before branch to main program. This call is made inside
-  *                      the "startup_stm32f4xx.s" file.
-  *
-  *      - SystemCoreClock variable: Contains the core clock (HCLK), it can be used
-  *                                  by the user application to setup the SysTick 
-  *                                  timer or configure other parameters.
-  *                                     
-  *      - SystemCoreClockUpdate(): Updates the variable SystemCoreClock and must
-  *                                 be called whenever the core clock is changed
-  *                                 during program execution.
-  *
-  *
-  ******************************************************************************
-  * @attention
+  * @file system_stm32f4xx.c
+  * @author MCD Application Team
+  * @brief STM32F4 系统启动与内核时钟计算。
   *
   * Copyright (c) 2017 STMicroelectronics.
   * All rights reserved.
@@ -28,8 +9,6 @@
   * This software is licensed under terms that can be found in the LICENSE file
   * in the root directory of this software component.
   * If no LICENSE file comes with this software, it is provided AS-IS.
-  *
-  ******************************************************************************
   */
 
 /** @addtogroup CMSIS
@@ -44,24 +23,15 @@
   * @{
   */
 
-
 #include "stm32f4xx.h"
 
 #if !defined  (HSE_VALUE) 
-  #define HSE_VALUE    ((uint32_t)25000000) /*!< Default value of the External oscillator in Hz */
+  #define HSE_VALUE    ((uint32_t)25000000) /* 外部高速时钟的默认频率，单位为 Hz。 */
 #endif /* HSE_VALUE */
 
 #if !defined  (HSI_VALUE)
-  #define HSI_VALUE    ((uint32_t)16000000) /*!< Value of the Internal oscillator in Hz*/
+  #define HSI_VALUE    ((uint32_t)16000000) /* 内部高速时钟频率，单位为 Hz。 */
 #endif /* HSI_VALUE */
-
-/**
-  * @}
-  */
-
-/** @addtogroup STM32F4xx_System_Private_TypesDefinitions
-  * @{
-  */
 
 /**
   * @}
@@ -71,8 +41,7 @@
   * @{
   */
 
-/************************* Miscellaneous Configuration ************************/
-/*!< Uncomment the following line if you need to use external SRAM or SDRAM as data memory  */
+/* 若用外部 SRAM 或 SDRAM 存放程序数据，启用对应宏，以便在启动阶段初始化控制器。 */
 #if defined(STM32F405xx) || defined(STM32F415xx) || defined(STM32F407xx) || defined(STM32F417xx)\
  || defined(STM32F427xx) || defined(STM32F437xx) || defined(STM32F429xx) || defined(STM32F439xx)\
  || defined(STM32F469xx) || defined(STM32F479xx) || defined(STM32F412Zx) || defined(STM32F412Vx)
@@ -86,38 +55,21 @@
 #endif /* STM32F427xx || STM32F437xx || STM32F429xx || STM32F439xx || STM32F446xx || STM32F469xx ||\
           STM32F479xx */
 
-/* Note: Following vector table addresses must be defined in line with linker
-         configuration. */
-/*!< Uncomment the following line if you need to relocate the vector table
-     anywhere in Flash or Sram, else the vector table is kept at the automatic
-     remap of boot address selected */
+/* 向量表默认使用启动地址映射。启用重定位时，基址和偏移必须与链接脚本一致，且均按 0x200 字节对齐。 */
 /* #define USER_VECT_TAB_ADDRESS */
 
 #if defined(USER_VECT_TAB_ADDRESS)
-/*!< Uncomment the following line if you need to relocate your vector Table
-     in Sram else user remap will be done in Flash. */
+/* 定义 VECT_TAB_SRAM 可将向量表放在 SRAM，默认放在 Flash。 */
 /* #define VECT_TAB_SRAM */
 #if defined(VECT_TAB_SRAM)
-#define VECT_TAB_BASE_ADDRESS   SRAM_BASE       /*!< Vector Table base address field.
-                                                     This value must be a multiple of 0x200. */
+#define VECT_TAB_BASE_ADDRESS   SRAM_BASE
 #else
-#define VECT_TAB_BASE_ADDRESS   FLASH_BASE      /*!< Vector Table base address field.
-                                                     This value must be a multiple of 0x200. */
+#define VECT_TAB_BASE_ADDRESS   FLASH_BASE
 #endif /* VECT_TAB_SRAM */
 #if !defined(VECT_TAB_OFFSET)
-#define VECT_TAB_OFFSET         0x00000000U     /*!< Vector Table offset field.
-                                                     This value must be a multiple of 0x200. */
+#define VECT_TAB_OFFSET         0x00000000U
 #endif /* VECT_TAB_OFFSET */
 #endif /* USER_VECT_TAB_ADDRESS */
-/******************************************************************************/
-
-/**
-  * @}
-  */
-
-/** @addtogroup STM32F4xx_System_Private_Macros
-  * @{
-  */
 
 /**
   * @}
@@ -126,14 +78,7 @@
 /** @addtogroup STM32F4xx_System_Private_Variables
   * @{
   */
-  /* This variable is updated in three ways:
-      1) by calling CMSIS function SystemCoreClockUpdate()
-      2) by calling HAL API function HAL_RCC_GetHCLKFreq()
-      3) each time HAL_RCC_ClockConfig() is called to configure the system clock frequency 
-         Note: If you use this function to configure the system clock; then there
-               is no need to call the 2 first functions listed above, since SystemCoreClock
-               variable is updated automatically.
-  */
+  /* HAL_RCC_ClockConfig 会更新 HCLK 的记录值。直接修改时钟寄存器后，须调用 SystemCoreClockUpdate 刷新该值。 */
 uint32_t SystemCoreClock = 16000000;
 const uint8_t AHBPrescTable[16] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 6, 7, 8, 9};
 const uint8_t APBPrescTable[8]  = {0, 0, 0, 0, 1, 2, 3, 4};
@@ -157,97 +102,51 @@ const uint8_t APBPrescTable[8]  = {0, 0, 0, 0, 1, 2, 3, 4};
   * @{
   */
 
-/**
-  * @brief  Setup the microcontroller system
-  *         Initialize the FPU setting, vector table location and External memory 
-  *         configuration.
-  * @param  None
-  * @retval None
-  */
+/* 复位处理程序在初始化 C 运行环境前调用此函数，按配置启用浮点单元、外部存储器及向量表重定位。 */
 void SystemInit(void)
 {
-  /* FPU settings ------------------------------------------------------------*/
   #if (__FPU_PRESENT == 1) && (__FPU_USED == 1)
-    SCB->CPACR |= ((3UL << 10*2)|(3UL << 11*2));  /* set CP10 and CP11 Full Access */
+    SCB->CPACR |= ((3UL << 10*2)|(3UL << 11*2));  /* 允许访问浮点协处理器 CP10 和 CP11。 */
   #endif
 
 #if defined (DATA_IN_ExtSRAM) || defined (DATA_IN_ExtSDRAM)
   SystemInit_ExtMemCtl(); 
 #endif /* DATA_IN_ExtSRAM || DATA_IN_ExtSDRAM */
 
-  /* Configure the Vector Table location -------------------------------------*/
 #if defined(USER_VECT_TAB_ADDRESS)
-  SCB->VTOR = VECT_TAB_BASE_ADDRESS | VECT_TAB_OFFSET; /* Vector Table Relocation in Internal SRAM */
+  SCB->VTOR = VECT_TAB_BASE_ADDRESS | VECT_TAB_OFFSET;
 #endif /* USER_VECT_TAB_ADDRESS */
 }
 
-/**
-   * @brief  Update SystemCoreClock variable according to Clock Register Values.
-  *         The SystemCoreClock variable contains the core clock (HCLK), it can
-  *         be used by the user application to setup the SysTick timer or configure
-  *         other parameters.
-  *           
-  * @note   Each time the core clock (HCLK) changes, this function must be called
-  *         to update SystemCoreClock variable value. Otherwise, any configuration
-  *         based on this variable will be incorrect.         
-  *     
-  * @note   - The system frequency computed by this function is not the real 
-  *           frequency in the chip. It is calculated based on the predefined 
-  *           constant and the selected clock source:
-  *             
-  *           - If SYSCLK source is HSI, SystemCoreClock will contain the HSI_VALUE(*)
-  *                                              
-  *           - If SYSCLK source is HSE, SystemCoreClock will contain the HSE_VALUE(**)
-  *                          
-  *           - If SYSCLK source is PLL, SystemCoreClock will contain the HSE_VALUE(**) 
-  *             or HSI_VALUE(*) multiplied/divided by the PLL factors.
-  *         
-  *         (*) HSI_VALUE is a constant defined in stm32f4xx_hal_conf.h file (default value
-  *             16 MHz) but the real value may vary depending on the variations
-  *             in voltage and temperature.   
-  *    
-  *         (**) HSE_VALUE is a constant defined in stm32f4xx_hal_conf.h file (its value
-  *              depends on the application requirements), user has to ensure that HSE_VALUE
-  *              is same as the real frequency of the crystal used. Otherwise, this function
-  *              may have wrong result.
-  *                
-  *         - The result of this function could be not correct when using fractional
-  *           value for HSE crystal.
-  *     
-  * @param  None
-  * @retval None
-  */
+/* 根据 RCC 时钟源、PLL 参数和 AHB 分频值计算 HCLK。HSE_VALUE 应与板上晶振频率一致。
+ * HSI 的实际频率随电压和温度变化，整数分频计算也可能产生截断误差。
+ */
 void SystemCoreClockUpdate(void)
 {
   uint32_t tmp, pllvco, pllp, pllsource, pllm;
   
-  /* Get SYSCLK source -------------------------------------------------------*/
   tmp = RCC->CFGR & RCC_CFGR_SWS;
 
   switch (tmp)
   {
-    case 0x00:  /* HSI used as system clock source */
+    case 0x00:  /* 内部高速时钟 HSI */
       SystemCoreClock = HSI_VALUE;
       break;
-    case 0x04:  /* HSE used as system clock source */
+    case 0x04:  /* 外部高速时钟 HSE */
       SystemCoreClock = HSE_VALUE;
       break;
-    case 0x08:  /* PLL used as system clock source */
+    case 0x08:  /* 锁相环 PLL */
 
-      /* PLL_VCO = (HSE_VALUE or HSI_VALUE / PLL_M) * PLL_N
-         SYSCLK = PLL_VCO / PLL_P
-         */    
+      /* 先将 PLL 输入频率除以 M，再乘以 N，最后除以 P 得到 SYSCLK。 */
       pllsource = (RCC->PLLCFGR & RCC_PLLCFGR_PLLSRC) >> 22;
       pllm = RCC->PLLCFGR & RCC_PLLCFGR_PLLM;
       
       if (pllsource != 0)
       {
-        /* HSE used as PLL clock source */
         pllvco = (HSE_VALUE / pllm) * ((RCC->PLLCFGR & RCC_PLLCFGR_PLLN) >> 6);
       }
       else
       {
-        /* HSI used as PLL clock source */
         pllvco = (HSI_VALUE / pllm) * ((RCC->PLLCFGR & RCC_PLLCFGR_PLLN) >> 6);
       }
 
@@ -258,24 +157,15 @@ void SystemCoreClockUpdate(void)
       SystemCoreClock = HSI_VALUE;
       break;
   }
-  /* Compute HCLK frequency --------------------------------------------------*/
-  /* Get HCLK prescaler */
+  /* AHBPrescTable 保存分频对应的右移位数。 */
   tmp = AHBPrescTable[((RCC->CFGR & RCC_CFGR_HPRE) >> 4)];
-  /* HCLK frequency */
   SystemCoreClock >>= tmp;
 }
 
 #if defined (DATA_IN_ExtSRAM) && defined (DATA_IN_ExtSDRAM)
 #if defined(STM32F427xx) || defined(STM32F437xx) || defined(STM32F429xx) || defined(STM32F439xx)\
  || defined(STM32F469xx) || defined(STM32F479xx)
-/**
-  * @brief  Setup the external memory controller.
-  *         Called in startup_stm32f4xx.s before jump to main.
-  *         This function configures the external memories (SRAM/SDRAM)
-  *         This SRAM/SDRAM will be used as program data memory (including heap and stack).
-  * @param  None
-  * @retval None
-  */
+/* SystemInit 在进入 main 前初始化外部存储器，以供程序数据、堆或栈使用。 */
 void SystemInit_ExtMemCtl(void)
 {
   __IO uint32_t tmp = 0x00;
@@ -283,95 +173,69 @@ void SystemInit_ExtMemCtl(void)
   register uint32_t tmpreg = 0, timeout = 0xFFFF;
   register __IO uint32_t index;
 
-  /* Enable GPIOC, GPIOD, GPIOE, GPIOF, GPIOG, GPIOH and GPIOI interface clock */
+  /* 打开 GPIOD 至 GPIOI 的外设时钟。 */
   RCC->AHB1ENR |= 0x000001F8;
 
-  /* Delay after an RCC peripheral clock enabling */
+  /* 读回使能寄存器，给外设时钟留出生效时间。 */
   tmp = READ_BIT(RCC->AHB1ENR, RCC_AHB1ENR_GPIOCEN);
   
-  /* Connect PDx pins to FMC Alternate function */
+  /* GPIOD 的存储器总线引脚使用 AF12 推挽复用模式，速度档位为 100 MHz，无上下拉。 */
   GPIOD->AFR[0]  = 0x00CCC0CC;
   GPIOD->AFR[1]  = 0xCCCCCCCC;
-  /* Configure PDx pins in Alternate function mode */  
   GPIOD->MODER   = 0xAAAA0A8A;
-  /* Configure PDx pins speed to 100 MHz */  
   GPIOD->OSPEEDR = 0xFFFF0FCF;
-  /* Configure PDx pins Output type to push-pull */  
   GPIOD->OTYPER  = 0x00000000;
-  /* No pull-up, pull-down for PDx pins */ 
   GPIOD->PUPDR   = 0x00000000;
 
-  /* Connect PEx pins to FMC Alternate function */
+  /* GPIOE 的存储器总线引脚使用 AF12 推挽复用模式，速度档位为 100 MHz，无上下拉。 */
   GPIOE->AFR[0]  = 0xC00CC0CC;
   GPIOE->AFR[1]  = 0xCCCCCCCC;
-  /* Configure PEx pins in Alternate function mode */ 
   GPIOE->MODER   = 0xAAAA828A;
-  /* Configure PEx pins speed to 100 MHz */ 
   GPIOE->OSPEEDR = 0xFFFFC3CF;
-  /* Configure PEx pins Output type to push-pull */  
   GPIOE->OTYPER  = 0x00000000;
-  /* No pull-up, pull-down for PEx pins */ 
   GPIOE->PUPDR   = 0x00000000;
   
-  /* Connect PFx pins to FMC Alternate function */
+  /* GPIOF 的存储器总线引脚使用 AF12 推挽复用模式，速度档位为 50 MHz，无上下拉。 */
   GPIOF->AFR[0]  = 0xCCCCCCCC;
   GPIOF->AFR[1]  = 0xCCCCCCCC;
-  /* Configure PFx pins in Alternate function mode */   
   GPIOF->MODER   = 0xAA800AAA;
-  /* Configure PFx pins speed to 50 MHz */ 
   GPIOF->OSPEEDR = 0xAA800AAA;
-  /* Configure PFx pins Output type to push-pull */  
   GPIOF->OTYPER  = 0x00000000;
-  /* No pull-up, pull-down for PFx pins */ 
   GPIOF->PUPDR   = 0x00000000;
 
-  /* Connect PGx pins to FMC Alternate function */
+  /* GPIOG 的存储器总线引脚使用 AF12 推挽复用模式，速度档位为 50 MHz，无上下拉。 */
   GPIOG->AFR[0]  = 0xCCCCCCCC;
   GPIOG->AFR[1]  = 0xCCCCCCCC;
-  /* Configure PGx pins in Alternate function mode */ 
   GPIOG->MODER   = 0xAAAAAAAA;
-  /* Configure PGx pins speed to 50 MHz */ 
   GPIOG->OSPEEDR = 0xAAAAAAAA;
-  /* Configure PGx pins Output type to push-pull */  
   GPIOG->OTYPER  = 0x00000000;
-  /* No pull-up, pull-down for PGx pins */ 
   GPIOG->PUPDR   = 0x00000000;
   
-  /* Connect PHx pins to FMC Alternate function */
+  /* GPIOH 的存储器总线引脚使用 AF12 推挽复用模式，速度档位为 50 MHz，无上下拉。 */
   GPIOH->AFR[0]  = 0x00C0CC00;
   GPIOH->AFR[1]  = 0xCCCCCCCC;
-  /* Configure PHx pins in Alternate function mode */ 
   GPIOH->MODER   = 0xAAAA08A0;
-  /* Configure PHx pins speed to 50 MHz */ 
   GPIOH->OSPEEDR = 0xAAAA08A0;
-  /* Configure PHx pins Output type to push-pull */  
   GPIOH->OTYPER  = 0x00000000;
-  /* No pull-up, pull-down for PHx pins */ 
   GPIOH->PUPDR   = 0x00000000;
   
-  /* Connect PIx pins to FMC Alternate function */
+  /* GPIOI 的存储器总线引脚使用 AF12 推挽复用模式，速度档位为 50 MHz，无上下拉。 */
   GPIOI->AFR[0]  = 0xCCCCCCCC;
   GPIOI->AFR[1]  = 0x00000CC0;
-  /* Configure PIx pins in Alternate function mode */ 
   GPIOI->MODER   = 0x0028AAAA;
-  /* Configure PIx pins speed to 50 MHz */ 
   GPIOI->OSPEEDR = 0x0028AAAA;
-  /* Configure PIx pins Output type to push-pull */  
   GPIOI->OTYPER  = 0x00000000;
-  /* No pull-up, pull-down for PIx pins */ 
   GPIOI->PUPDR   = 0x00000000;
   
-/*-- FMC Configuration -------------------------------------------------------*/
-  /* Enable the FMC interface clock */
+  /* 使能 FMC 时钟。 */
   RCC->AHB3ENR |= 0x00000001;
-  /* Delay after an RCC peripheral clock enabling */
+  /* 读回使能寄存器，给外设时钟留出生效时间。 */
   tmp = READ_BIT(RCC->AHB3ENR, RCC_AHB3ENR_FMCEN);
 
   FMC_Bank5_6->SDCR[0] = 0x000019E4;
   FMC_Bank5_6->SDTR[0] = 0x01115351;      
   
-  /* SDRAM initialization sequence */
-  /* Clock enable command */
+  /* 向 SDRAM 发送时钟使能命令。 */
   FMC_Bank5_6->SDCMR = 0x00000011; 
   tmpreg = FMC_Bank5_6->SDSR & 0x00000020; 
   while((tmpreg != 0) && (timeout-- > 0))
@@ -379,10 +243,10 @@ void SystemInit_ExtMemCtl(void)
     tmpreg = FMC_Bank5_6->SDSR & 0x00000020; 
   }
 
-  /* Delay */
+  /* 等待 SDRAM 时钟稳定。 */
   for (index = 0; index<1000; index++);
   
-  /* PALL command */
+  /* 对所有 SDRAM 存储体执行预充电（PALL）。 */
   FMC_Bank5_6->SDCMR = 0x00000012;           
   tmpreg = FMC_Bank5_6->SDSR & 0x00000020;
   timeout = 0xFFFF;
@@ -391,7 +255,7 @@ void SystemInit_ExtMemCtl(void)
     tmpreg = FMC_Bank5_6->SDSR & 0x00000020; 
   }
   
-  /* Auto refresh command */
+  /* 发送自动刷新命令。 */
   FMC_Bank5_6->SDCMR = 0x00000073;
   tmpreg = FMC_Bank5_6->SDSR & 0x00000020;
   timeout = 0xFFFF;
@@ -400,7 +264,7 @@ void SystemInit_ExtMemCtl(void)
     tmpreg = FMC_Bank5_6->SDSR & 0x00000020; 
   }
  
-  /* MRD register program */
+  /* 将工作模式写入 SDRAM 模式寄存器。 */
   FMC_Bank5_6->SDCMR = 0x00046014;
   tmpreg = FMC_Bank5_6->SDSR & 0x00000020;
   timeout = 0xFFFF;
@@ -409,22 +273,22 @@ void SystemInit_ExtMemCtl(void)
     tmpreg = FMC_Bank5_6->SDSR & 0x00000020; 
   } 
   
-  /* Set refresh count */
+  /* 设置 SDRAM 刷新周期的计数值。 */
   tmpreg = FMC_Bank5_6->SDRTR;
   FMC_Bank5_6->SDRTR = (tmpreg | (0x0000027C<<1));
   
-  /* Disable write protection */
+  /* 解除 SDRAM 写保护。 */
   tmpreg = FMC_Bank5_6->SDCR[0]; 
   FMC_Bank5_6->SDCR[0] = (tmpreg & 0xFFFFFDFF);
 
 #if defined(STM32F427xx) || defined(STM32F437xx) || defined(STM32F429xx) || defined(STM32F439xx)
-  /* Configure and enable Bank1_SRAM2 */
+  /* 设置 Bank1 的第二区用于外部 SRAM，并启用该区。 */
   FMC_Bank1->BTCR[2]  = 0x00001011;
   FMC_Bank1->BTCR[3]  = 0x00000201;
   FMC_Bank1E->BWTR[2] = 0x0fffffff;
 #endif /* STM32F427xx || STM32F437xx || STM32F429xx || STM32F439xx */ 
 #if defined(STM32F469xx) || defined(STM32F479xx)
-  /* Configure and enable Bank1_SRAM2 */
+  /* 设置 Bank1 的第二区用于外部 SRAM，并启用该区。 */
   FMC_Bank1->BTCR[2]  = 0x00001091;
   FMC_Bank1->BTCR[3]  = 0x00110212;
   FMC_Bank1E->BWTR[2] = 0x0fffffff;
@@ -434,14 +298,7 @@ void SystemInit_ExtMemCtl(void)
 }
 #endif /* STM32F427xx || STM32F437xx || STM32F429xx || STM32F439xx || STM32F469xx || STM32F479xx */
 #elif defined (DATA_IN_ExtSRAM) || defined (DATA_IN_ExtSDRAM)
-/**
-  * @brief  Setup the external memory controller.
-  *         Called in startup_stm32f4xx.s before jump to main.
-  *         This function configures the external memories (SRAM/SDRAM)
-  *         This SRAM/SDRAM will be used as program data memory (including heap and stack).
-  * @param  None
-  * @retval None
-  */
+/* SystemInit 在进入 main 前初始化选定的外部 SRAM 或 SDRAM。 */
 void SystemInit_ExtMemCtl(void)
 {
   __IO uint32_t tmp = 0x00;
@@ -452,125 +309,90 @@ void SystemInit_ExtMemCtl(void)
   register __IO uint32_t index;
 
 #if defined(STM32F446xx)
-  /* Enable GPIOA, GPIOC, GPIOD, GPIOE, GPIOF, GPIOG interface
-      clock */
+  /* 打开 GPIOA 和 GPIOC 至 GPIOG 的外设时钟。 */
   RCC->AHB1ENR |= 0x0000007D;
 #else
-  /* Enable GPIOC, GPIOD, GPIOE, GPIOF, GPIOG, GPIOH and GPIOI interface 
-      clock */
+  /* 打开 GPIOD 至 GPIOI 的外设时钟。 */
   RCC->AHB1ENR |= 0x000001F8;
 #endif /* STM32F446xx */  
-  /* Delay after an RCC peripheral clock enabling */
+  /* 读回使能寄存器，给外设时钟留出生效时间。 */
   tmp = READ_BIT(RCC->AHB1ENR, RCC_AHB1ENR_GPIOCEN);
   
 #if defined(STM32F446xx)
-  /* Connect PAx pins to FMC Alternate function */
+  /* GPIOA 的存储器总线引脚使用 AF12 推挽复用模式，速度档位为 50 MHz，无上下拉。 */
   GPIOA->AFR[0]  |= 0xC0000000;
   GPIOA->AFR[1]  |= 0x00000000;
-  /* Configure PDx pins in Alternate function mode */
   GPIOA->MODER   |= 0x00008000;
-  /* Configure PDx pins speed to 50 MHz */
   GPIOA->OSPEEDR |= 0x00008000;
-  /* Configure PDx pins Output type to push-pull */
   GPIOA->OTYPER  |= 0x00000000;
-  /* No pull-up, pull-down for PDx pins */
   GPIOA->PUPDR   |= 0x00000000;
 
-  /* Connect PCx pins to FMC Alternate function */
+  /* GPIOC 的存储器总线引脚使用 AF12 推挽复用模式，速度档位为 50 MHz，无上下拉。 */
   GPIOC->AFR[0]  |= 0x00CC0000;
   GPIOC->AFR[1]  |= 0x00000000;
-  /* Configure PDx pins in Alternate function mode */
   GPIOC->MODER   |= 0x00000A00;
-  /* Configure PDx pins speed to 50 MHz */
   GPIOC->OSPEEDR |= 0x00000A00;
-  /* Configure PDx pins Output type to push-pull */
   GPIOC->OTYPER  |= 0x00000000;
-  /* No pull-up, pull-down for PDx pins */
   GPIOC->PUPDR   |= 0x00000000;
 #endif /* STM32F446xx */
 
-  /* Connect PDx pins to FMC Alternate function */
+  /* GPIOD 的存储器总线引脚使用 AF12 推挽复用模式，速度档位为 50 MHz，无上下拉。 */
   GPIOD->AFR[0]  = 0x000000CC;
   GPIOD->AFR[1]  = 0xCC000CCC;
-  /* Configure PDx pins in Alternate function mode */  
   GPIOD->MODER   = 0xA02A000A;
-  /* Configure PDx pins speed to 50 MHz */  
   GPIOD->OSPEEDR = 0xA02A000A;
-  /* Configure PDx pins Output type to push-pull */  
   GPIOD->OTYPER  = 0x00000000;
-  /* No pull-up, pull-down for PDx pins */ 
   GPIOD->PUPDR   = 0x00000000;
 
-  /* Connect PEx pins to FMC Alternate function */
+  /* GPIOE 的存储器总线引脚使用 AF12 推挽复用模式，速度档位为 50 MHz，无上下拉。 */
   GPIOE->AFR[0]  = 0xC00000CC;
   GPIOE->AFR[1]  = 0xCCCCCCCC;
-  /* Configure PEx pins in Alternate function mode */ 
   GPIOE->MODER   = 0xAAAA800A;
-  /* Configure PEx pins speed to 50 MHz */ 
   GPIOE->OSPEEDR = 0xAAAA800A;
-  /* Configure PEx pins Output type to push-pull */  
   GPIOE->OTYPER  = 0x00000000;
-  /* No pull-up, pull-down for PEx pins */ 
   GPIOE->PUPDR   = 0x00000000;
 
-  /* Connect PFx pins to FMC Alternate function */
+  /* GPIOF 的存储器总线引脚使用 AF12 推挽复用模式，速度档位为 50 MHz，无上下拉。 */
   GPIOF->AFR[0]  = 0xCCCCCCCC;
   GPIOF->AFR[1]  = 0xCCCCCCCC;
-  /* Configure PFx pins in Alternate function mode */   
   GPIOF->MODER   = 0xAA800AAA;
-  /* Configure PFx pins speed to 50 MHz */ 
   GPIOF->OSPEEDR = 0xAA800AAA;
-  /* Configure PFx pins Output type to push-pull */  
   GPIOF->OTYPER  = 0x00000000;
-  /* No pull-up, pull-down for PFx pins */ 
   GPIOF->PUPDR   = 0x00000000;
 
-  /* Connect PGx pins to FMC Alternate function */
+  /* GPIOG 的存储器总线引脚使用 AF12 推挽复用模式，速度档位为 50 MHz，无上下拉。 */
   GPIOG->AFR[0]  = 0xCCCCCCCC;
   GPIOG->AFR[1]  = 0xCCCCCCCC;
-  /* Configure PGx pins in Alternate function mode */ 
   GPIOG->MODER   = 0xAAAAAAAA;
-  /* Configure PGx pins speed to 50 MHz */ 
   GPIOG->OSPEEDR = 0xAAAAAAAA;
-  /* Configure PGx pins Output type to push-pull */  
   GPIOG->OTYPER  = 0x00000000;
-  /* No pull-up, pull-down for PGx pins */ 
   GPIOG->PUPDR   = 0x00000000;
 
 #if defined(STM32F427xx) || defined(STM32F437xx) || defined(STM32F429xx) || defined(STM32F439xx)\
  || defined(STM32F469xx) || defined(STM32F479xx)  
-  /* Connect PHx pins to FMC Alternate function */
+  /* GPIOH 的存储器总线引脚使用 AF12 推挽复用模式，速度档位为 50 MHz，无上下拉。 */
   GPIOH->AFR[0]  = 0x00C0CC00;
   GPIOH->AFR[1]  = 0xCCCCCCCC;
-  /* Configure PHx pins in Alternate function mode */ 
   GPIOH->MODER   = 0xAAAA08A0;
-  /* Configure PHx pins speed to 50 MHz */ 
   GPIOH->OSPEEDR = 0xAAAA08A0;
-  /* Configure PHx pins Output type to push-pull */  
   GPIOH->OTYPER  = 0x00000000;
-  /* No pull-up, pull-down for PHx pins */ 
   GPIOH->PUPDR   = 0x00000000;
   
-  /* Connect PIx pins to FMC Alternate function */
+  /* GPIOI 的存储器总线引脚使用 AF12 推挽复用模式，速度档位为 50 MHz，无上下拉。 */
   GPIOI->AFR[0]  = 0xCCCCCCCC;
   GPIOI->AFR[1]  = 0x00000CC0;
-  /* Configure PIx pins in Alternate function mode */ 
   GPIOI->MODER   = 0x0028AAAA;
-  /* Configure PIx pins speed to 50 MHz */ 
   GPIOI->OSPEEDR = 0x0028AAAA;
-  /* Configure PIx pins Output type to push-pull */  
   GPIOI->OTYPER  = 0x00000000;
-  /* No pull-up, pull-down for PIx pins */ 
   GPIOI->PUPDR   = 0x00000000;
 #endif /* STM32F427xx || STM32F437xx || STM32F429xx || STM32F439xx || STM32F469xx || STM32F479xx */
   
-/*-- FMC Configuration -------------------------------------------------------*/
-  /* Enable the FMC interface clock */
+  /* 使能 FMC 时钟。 */
   RCC->AHB3ENR |= 0x00000001;
-  /* Delay after an RCC peripheral clock enabling */
+  /* 读回使能寄存器，给外设时钟留出生效时间。 */
   tmp = READ_BIT(RCC->AHB3ENR, RCC_AHB3ENR_FMCEN);
 
-  /* Configure and enable SDRAM bank1 */
+  /* 配置 SDRAM 的存储体和访问时序。 */
 #if defined(STM32F446xx)
   FMC_Bank5_6->SDCR[0] = 0x00001954;
 #else  
@@ -578,8 +400,7 @@ void SystemInit_ExtMemCtl(void)
 #endif /* STM32F446xx */
   FMC_Bank5_6->SDTR[0] = 0x01115351;      
   
-  /* SDRAM initialization sequence */
-  /* Clock enable command */
+  /* 向 SDRAM 发送时钟使能命令。 */
   FMC_Bank5_6->SDCMR = 0x00000011; 
   tmpreg = FMC_Bank5_6->SDSR & 0x00000020; 
   while((tmpreg != 0) && (timeout-- > 0))
@@ -587,10 +408,10 @@ void SystemInit_ExtMemCtl(void)
     tmpreg = FMC_Bank5_6->SDSR & 0x00000020; 
   }
 
-  /* Delay */
+  /* 等待 SDRAM 时钟稳定。 */
   for (index = 0; index<1000; index++);
   
-  /* PALL command */
+  /* 对所有 SDRAM 存储体执行预充电（PALL）。 */
   FMC_Bank5_6->SDCMR = 0x00000012;           
   tmpreg = FMC_Bank5_6->SDSR & 0x00000020;
   timeout = 0xFFFF;
@@ -599,7 +420,7 @@ void SystemInit_ExtMemCtl(void)
     tmpreg = FMC_Bank5_6->SDSR & 0x00000020; 
   }
   
-  /* Auto refresh command */
+  /* 发送自动刷新命令。 */
 #if defined(STM32F446xx)
   FMC_Bank5_6->SDCMR = 0x000000F3;
 #else  
@@ -612,7 +433,7 @@ void SystemInit_ExtMemCtl(void)
     tmpreg = FMC_Bank5_6->SDSR & 0x00000020; 
   }
  
-  /* MRD register program */
+  /* 将工作模式写入 SDRAM 模式寄存器。 */
 #if defined(STM32F446xx)
   FMC_Bank5_6->SDCMR = 0x00044014;
 #else  
@@ -625,7 +446,7 @@ void SystemInit_ExtMemCtl(void)
     tmpreg = FMC_Bank5_6->SDSR & 0x00000020; 
   } 
   
-  /* Set refresh count */
+  /* 设置 SDRAM 刷新周期的计数值。 */
   tmpreg = FMC_Bank5_6->SDRTR;
 #if defined(STM32F446xx)
   FMC_Bank5_6->SDRTR = (tmpreg | (0x0000050C<<1));
@@ -633,7 +454,7 @@ void SystemInit_ExtMemCtl(void)
   FMC_Bank5_6->SDRTR = (tmpreg | (0x0000027C<<1));
 #endif /* STM32F446xx */
   
-  /* Disable write protection */
+  /* 解除 SDRAM 写保护。 */
   tmpreg = FMC_Bank5_6->SDCR[0]; 
   FMC_Bank5_6->SDCR[0] = (tmpreg & 0xFFFFFDFF);
 #endif /* DATA_IN_ExtSDRAM */
@@ -644,85 +465,67 @@ void SystemInit_ExtMemCtl(void)
  || defined(STM32F469xx) || defined(STM32F479xx) || defined(STM32F412Zx) || defined(STM32F412Vx)
 
 #if defined(DATA_IN_ExtSRAM)
-/*-- GPIOs Configuration -----------------------------------------------------*/
-   /* Enable GPIOD, GPIOE, GPIOF and GPIOG interface clock */
+   /* 打开 GPIOD 至 GPIOG 的外设时钟。 */
   RCC->AHB1ENR   |= 0x00000078;
-  /* Delay after an RCC peripheral clock enabling */
+  /* 读回使能寄存器，给外设时钟留出生效时间。 */
   tmp = READ_BIT(RCC->AHB1ENR, RCC_AHB1ENR_GPIODEN);
   
-  /* Connect PDx pins to FMC Alternate function */
+  /* GPIOD 的存储器总线引脚使用 AF12 推挽复用模式，速度档位为 100 MHz，无上下拉。 */
   GPIOD->AFR[0]  = 0x00CCC0CC;
   GPIOD->AFR[1]  = 0xCCCCCCCC;
-  /* Configure PDx pins in Alternate function mode */  
   GPIOD->MODER   = 0xAAAA0A8A;
-  /* Configure PDx pins speed to 100 MHz */  
   GPIOD->OSPEEDR = 0xFFFF0FCF;
-  /* Configure PDx pins Output type to push-pull */  
   GPIOD->OTYPER  = 0x00000000;
-  /* No pull-up, pull-down for PDx pins */ 
   GPIOD->PUPDR   = 0x00000000;
 
-  /* Connect PEx pins to FMC Alternate function */
+  /* GPIOE 的存储器总线引脚使用 AF12 推挽复用模式，速度档位为 100 MHz，无上下拉。 */
   GPIOE->AFR[0]  = 0xC00CC0CC;
   GPIOE->AFR[1]  = 0xCCCCCCCC;
-  /* Configure PEx pins in Alternate function mode */ 
   GPIOE->MODER   = 0xAAAA828A;
-  /* Configure PEx pins speed to 100 MHz */ 
   GPIOE->OSPEEDR = 0xFFFFC3CF;
-  /* Configure PEx pins Output type to push-pull */  
   GPIOE->OTYPER  = 0x00000000;
-  /* No pull-up, pull-down for PEx pins */ 
   GPIOE->PUPDR   = 0x00000000;
 
-  /* Connect PFx pins to FMC Alternate function */
+  /* GPIOF 的存储器总线引脚使用 AF12 推挽复用模式，速度档位为 100 MHz，无上下拉。 */
   GPIOF->AFR[0]  = 0x00CCCCCC;
   GPIOF->AFR[1]  = 0xCCCC0000;
-  /* Configure PFx pins in Alternate function mode */   
   GPIOF->MODER   = 0xAA000AAA;
-  /* Configure PFx pins speed to 100 MHz */ 
   GPIOF->OSPEEDR = 0xFF000FFF;
-  /* Configure PFx pins Output type to push-pull */  
   GPIOF->OTYPER  = 0x00000000;
-  /* No pull-up, pull-down for PFx pins */ 
   GPIOF->PUPDR   = 0x00000000;
 
-  /* Connect PGx pins to FMC Alternate function */
+  /* GPIOG 的存储器总线引脚使用 AF12 推挽复用模式，速度档位为 100 MHz，无上下拉。 */
   GPIOG->AFR[0]  = 0x00CCCCCC;
   GPIOG->AFR[1]  = 0x000000C0;
-  /* Configure PGx pins in Alternate function mode */ 
   GPIOG->MODER   = 0x00085AAA;
-  /* Configure PGx pins speed to 100 MHz */ 
   GPIOG->OSPEEDR = 0x000CAFFF;
-  /* Configure PGx pins Output type to push-pull */  
   GPIOG->OTYPER  = 0x00000000;
-  /* No pull-up, pull-down for PGx pins */ 
   GPIOG->PUPDR   = 0x00000000;
   
-/*-- FMC/FSMC Configuration --------------------------------------------------*/
-  /* Enable the FMC/FSMC interface clock */
+  /* 使能外部存储器控制器时钟。 */
   RCC->AHB3ENR         |= 0x00000001;
 
 #if defined(STM32F427xx) || defined(STM32F437xx) || defined(STM32F429xx) || defined(STM32F439xx)
-  /* Delay after an RCC peripheral clock enabling */
+  /* 读回使能寄存器，给外设时钟留出生效时间。 */
   tmp = READ_BIT(RCC->AHB3ENR, RCC_AHB3ENR_FMCEN);
-  /* Configure and enable Bank1_SRAM2 */
+  /* 设置 Bank1 的第二区用于外部 SRAM，并启用该区。 */
   FMC_Bank1->BTCR[2]  = 0x00001011;
   FMC_Bank1->BTCR[3]  = 0x00000201;
   FMC_Bank1E->BWTR[2] = 0x0fffffff;
 #endif /* STM32F427xx || STM32F437xx || STM32F429xx || STM32F439xx */ 
 #if defined(STM32F469xx) || defined(STM32F479xx)
-  /* Delay after an RCC peripheral clock enabling */
+  /* 读回使能寄存器，给外设时钟留出生效时间。 */
   tmp = READ_BIT(RCC->AHB3ENR, RCC_AHB3ENR_FMCEN);
-  /* Configure and enable Bank1_SRAM2 */
+  /* 设置 Bank1 的第二区用于外部 SRAM，并启用该区。 */
   FMC_Bank1->BTCR[2]  = 0x00001091;
   FMC_Bank1->BTCR[3]  = 0x00110212;
   FMC_Bank1E->BWTR[2] = 0x0fffffff;
 #endif /* STM32F469xx || STM32F479xx */
 #if defined(STM32F405xx) || defined(STM32F415xx) || defined(STM32F407xx)|| defined(STM32F417xx)\
    || defined(STM32F412Zx) || defined(STM32F412Vx)
-  /* Delay after an RCC peripheral clock enabling */
+  /* 读回使能寄存器，给外设时钟留出生效时间。 */
   tmp = READ_BIT(RCC->AHB3ENR, RCC_AHB3ENR_FSMCEN);
-  /* Configure and enable Bank1_SRAM2 */
+  /* 设置 Bank1 的第二区用于外部 SRAM，并启用该区。 */
   FSMC_Bank1->BTCR[2]  = 0x00001011;
   FSMC_Bank1->BTCR[3]  = 0x00000201;
   FSMC_Bank1E->BWTR[2] = 0x0FFFFFFF;

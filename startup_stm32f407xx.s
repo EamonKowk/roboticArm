@@ -1,18 +1,7 @@
 /**
-  ******************************************************************************
-  * @file      startup_stm32f407xx.s
-  * @author    MCD Application Team
-  * @brief     STM32F407xx Devices vector table for GCC based toolchains. 
-  *            This module performs:
-  *                - Set the initial SP
-  *                - Set the initial PC == Reset_Handler,
-  *                - Set the vector table entries with the exceptions ISR address
-  *                - Branches to main in the C library (which eventually
-  *                  calls main()).
-  *            After Reset the Cortex-M4 processor is in Thread mode,
-  *            priority is Privileged, and the Stack is set to Main.
-  ******************************************************************************
-  * @attention
+  * @file startup_stm32f407xx.s
+  * @author MCD Application Team
+  * @brief STM32F407xx 的 GCC 启动代码和中断向量表。复位后内核以特权线程模式使用主栈。
   *
   * Copyright (c) 2017 STMicroelectronics.
   * All rights reserved.
@@ -20,8 +9,6 @@
   * This software is licensed under terms that can be found in the LICENSE file
   * in the root directory of this software component.
   * If no LICENSE file comes with this software, it is provided AS-IS.
-  *
-  ******************************************************************************
   */
     
   .syntax unified
@@ -32,38 +19,23 @@
 .global  g_pfnVectors
 .global  Default_Handler
 
-/* start address for the initialization values of the .data section. 
-defined in linker script */
+/* 这些符号由链接脚本提供，_sidata 指向 Flash 中的初值，_sdata 至 _edata 和 _sbss 至 _ebss 是 RAM 中的两个区间。 */
 .word  _sidata
-/* start address for the .data section. defined in linker script */  
 .word  _sdata
-/* end address for the .data section. defined in linker script */
 .word  _edata
-/* start address for the .bss section. defined in linker script */
 .word  _sbss
-/* end address for the .bss section. defined in linker script */
 .word  _ebss
-/* stack used for SystemInit_ExtMemCtl; always internal RAM used */
 
-/**
- * @brief  This is the code that gets called when the processor first
- *          starts execution following a reset event. Only the absolutely
- *          necessary set is performed, after which the application
- *          supplied main() routine is called. 
- * @param  None
- * @retval : None
-*/
 
     .section  .text.Reset_Handler
   .weak  Reset_Handler
   .type  Reset_Handler, %function
 Reset_Handler:  
-  ldr   sp, =_estack     /* set stack pointer */
+  ldr   sp, =_estack     /* 主栈从片内 RAM 顶端开始。 */
   
-/* Call the clock system initialization function.*/
   bl  SystemInit  
 
-/* Copy the data segment initializers from flash to SRAM */  
+/* 将初始化数据从 Flash 复制到 RAM 的 [_sdata, _edata) 区间。 */
   ldr r0, =_sdata
   ldr r1, =_edata
   ldr r2, =_sidata
@@ -80,7 +52,7 @@ LoopCopyDataInit:
   cmp r4, r1
   bcc CopyDataInit
   
-/* Zero fill the bss segment. */
+/* 将 [_sbss, _ebss) 清零，使未显式初始化的静态变量以零值启动。 */
   ldr r2, =_sbss
   ldr r4, =_ebss
   movs r3, #0
@@ -94,32 +66,19 @@ LoopFillZerobss:
   cmp r2, r4
   bcc FillZerobss
 
-/* Call static constructors */
+/* 进入 main 前先运行 C 运行库的初始化函数和静态构造函数。 */
     bl __libc_init_array
-/* Call the application's entry point.*/
   bl  main
   bx  lr    
 .size  Reset_Handler, .-Reset_Handler
 
-/**
- * @brief  This is the code that gets called when the processor receives an 
- *         unexpected interrupt.  This simply enters an infinite loop, preserving
- *         the system state for examination by a debugger.
- * @param  None     
- * @retval None       
-*/
+/* 未单独实现的中断进入此死循环，便于调试器检查现场。 */
     .section  .text.Default_Handler,"ax",%progbits
 Default_Handler:
 Infinite_Loop:
   b  Infinite_Loop
   .size  Default_Handler, .-Default_Handler
-/******************************************************************************
-*
-* The minimal vector table for a Cortex M3. Note that the proper constructs
-* must be placed on this to ensure that it ends up at physical address
-* 0x0000.0000.
-* 
-*******************************************************************************/
+/* 链接脚本将 Cortex-M4 向量表放在 Flash 起始处。前两项分别为初始主栈指针和复位入口。 */
    .section  .isr_vector,"a",%progbits
   .type  g_pfnVectors, %object
     
@@ -142,101 +101,95 @@ g_pfnVectors:
   .word  PendSV_Handler
   .word  SysTick_Handler
   
-  /* External Interrupts */
-  .word     WWDG_IRQHandler                   /* Window WatchDog              */                                        
-  .word     PVD_IRQHandler                    /* PVD through EXTI Line detection */                        
-  .word     TAMP_STAMP_IRQHandler             /* Tamper and TimeStamps through the EXTI line */            
-  .word     RTC_WKUP_IRQHandler               /* RTC Wakeup through the EXTI line */                      
-  .word     FLASH_IRQHandler                  /* FLASH                        */                                          
-  .word     RCC_IRQHandler                    /* RCC                          */                                            
-  .word     EXTI0_IRQHandler                  /* EXTI Line0                   */                        
-  .word     EXTI1_IRQHandler                  /* EXTI Line1                   */                          
-  .word     EXTI2_IRQHandler                  /* EXTI Line2                   */                          
-  .word     EXTI3_IRQHandler                  /* EXTI Line3                   */                          
-  .word     EXTI4_IRQHandler                  /* EXTI Line4                   */                          
-  .word     DMA1_Stream0_IRQHandler           /* DMA1 Stream 0                */                  
-  .word     DMA1_Stream1_IRQHandler           /* DMA1 Stream 1                */                   
-  .word     DMA1_Stream2_IRQHandler           /* DMA1 Stream 2                */                   
-  .word     DMA1_Stream3_IRQHandler           /* DMA1 Stream 3                */                   
-  .word     DMA1_Stream4_IRQHandler           /* DMA1 Stream 4                */                   
-  .word     DMA1_Stream5_IRQHandler           /* DMA1 Stream 5                */                   
-  .word     DMA1_Stream6_IRQHandler           /* DMA1 Stream 6                */                   
-  .word     ADC_IRQHandler                    /* ADC1, ADC2 and ADC3s         */                   
-  .word     CAN1_TX_IRQHandler                /* CAN1 TX                      */                         
-  .word     CAN1_RX0_IRQHandler               /* CAN1 RX0                     */                          
-  .word     CAN1_RX1_IRQHandler               /* CAN1 RX1                     */                          
-  .word     CAN1_SCE_IRQHandler               /* CAN1 SCE                     */                          
-  .word     EXTI9_5_IRQHandler                /* External Line[9:5]s          */                          
-  .word     TIM1_BRK_TIM9_IRQHandler          /* TIM1 Break and TIM9          */         
-  .word     TIM1_UP_TIM10_IRQHandler          /* TIM1 Update and TIM10        */         
-  .word     TIM1_TRG_COM_TIM11_IRQHandler     /* TIM1 Trigger and Commutation and TIM11 */
-  .word     TIM1_CC_IRQHandler                /* TIM1 Capture Compare         */                          
-  .word     TIM2_IRQHandler                   /* TIM2                         */                   
-  .word     TIM3_IRQHandler                   /* TIM3                         */                   
-  .word     TIM4_IRQHandler                   /* TIM4                         */                   
-  .word     I2C1_EV_IRQHandler                /* I2C1 Event                   */                          
-  .word     I2C1_ER_IRQHandler                /* I2C1 Error                   */                          
-  .word     I2C2_EV_IRQHandler                /* I2C2 Event                   */                          
-  .word     I2C2_ER_IRQHandler                /* I2C2 Error                   */                            
-  .word     SPI1_IRQHandler                   /* SPI1                         */                   
-  .word     SPI2_IRQHandler                   /* SPI2                         */                   
-  .word     USART1_IRQHandler                 /* USART1                       */                   
-  .word     USART2_IRQHandler                 /* USART2                       */                   
-  .word     USART3_IRQHandler                 /* USART3                       */                   
-  .word     EXTI15_10_IRQHandler              /* External Line[15:10]s        */                          
-  .word     RTC_Alarm_IRQHandler              /* RTC Alarm (A and B) through EXTI Line */                 
-  .word     OTG_FS_WKUP_IRQHandler            /* USB OTG FS Wakeup through EXTI line */                       
-  .word     TIM8_BRK_TIM12_IRQHandler         /* TIM8 Break and TIM12         */         
-  .word     TIM8_UP_TIM13_IRQHandler          /* TIM8 Update and TIM13        */         
-  .word     TIM8_TRG_COM_TIM14_IRQHandler     /* TIM8 Trigger and Commutation and TIM14 */
-  .word     TIM8_CC_IRQHandler                /* TIM8 Capture Compare         */                          
-  .word     DMA1_Stream7_IRQHandler           /* DMA1 Stream7                 */                          
-  .word     FSMC_IRQHandler                   /* FSMC                         */                   
-  .word     SDIO_IRQHandler                   /* SDIO                         */                   
-  .word     TIM5_IRQHandler                   /* TIM5                         */                   
-  .word     SPI3_IRQHandler                   /* SPI3                         */                   
-  .word     UART4_IRQHandler                  /* UART4                        */                   
-  .word     UART5_IRQHandler                  /* UART5                        */                   
-  .word     TIM6_DAC_IRQHandler               /* TIM6 and DAC1&2 underrun errors */                   
-  .word     TIM7_IRQHandler                   /* TIM7                         */
-  .word     DMA2_Stream0_IRQHandler           /* DMA2 Stream 0                */                   
-  .word     DMA2_Stream1_IRQHandler           /* DMA2 Stream 1                */                   
-  .word     DMA2_Stream2_IRQHandler           /* DMA2 Stream 2                */                   
-  .word     DMA2_Stream3_IRQHandler           /* DMA2 Stream 3                */                   
-  .word     DMA2_Stream4_IRQHandler           /* DMA2 Stream 4                */                   
-  .word     ETH_IRQHandler                    /* Ethernet                     */                   
-  .word     ETH_WKUP_IRQHandler               /* Ethernet Wakeup through EXTI line */                     
-  .word     CAN2_TX_IRQHandler                /* CAN2 TX                      */                          
-  .word     CAN2_RX0_IRQHandler               /* CAN2 RX0                     */                          
-  .word     CAN2_RX1_IRQHandler               /* CAN2 RX1                     */                          
-  .word     CAN2_SCE_IRQHandler               /* CAN2 SCE                     */                          
-  .word     OTG_FS_IRQHandler                 /* USB OTG FS                   */                   
-  .word     DMA2_Stream5_IRQHandler           /* DMA2 Stream 5                */                   
-  .word     DMA2_Stream6_IRQHandler           /* DMA2 Stream 6                */                   
-  .word     DMA2_Stream7_IRQHandler           /* DMA2 Stream 7                */                   
-  .word     USART6_IRQHandler                 /* USART6                       */                    
-  .word     I2C3_EV_IRQHandler                /* I2C3 event                   */                          
-  .word     I2C3_ER_IRQHandler                /* I2C3 error                   */                          
-  .word     OTG_HS_EP1_OUT_IRQHandler         /* USB OTG HS End Point 1 Out   */                   
-  .word     OTG_HS_EP1_IN_IRQHandler          /* USB OTG HS End Point 1 In    */                   
-  .word     OTG_HS_WKUP_IRQHandler            /* USB OTG HS Wakeup through EXTI */                         
-  .word     OTG_HS_IRQHandler                 /* USB OTG HS                   */                   
-  .word     DCMI_IRQHandler                   /* DCMI                         */                   
-  .word     0                                 /* CRYP crypto                  */                   
-  .word     HASH_RNG_IRQHandler               /* Hash and Rng                 */
-  .word     FPU_IRQHandler                    /* FPU                          */
+  /* 以下为外设中断，表项顺序由芯片固定。 */
+  .word     WWDG_IRQHandler                   /* 窗口看门狗 */
+  .word     PVD_IRQHandler                    /* 电压检测器 PVD 的 EXTI 中断 */
+  .word     TAMP_STAMP_IRQHandler             /* 经 EXTI 触发的防篡改和时间戳中断 */
+  .word     RTC_WKUP_IRQHandler               /* 经 EXTI 触发的 RTC 唤醒 */
+  .word     FLASH_IRQHandler
+  .word     RCC_IRQHandler
+  .word     EXTI0_IRQHandler
+  .word     EXTI1_IRQHandler
+  .word     EXTI2_IRQHandler
+  .word     EXTI3_IRQHandler
+  .word     EXTI4_IRQHandler
+  .word     DMA1_Stream0_IRQHandler
+  .word     DMA1_Stream1_IRQHandler
+  .word     DMA1_Stream2_IRQHandler
+  .word     DMA1_Stream3_IRQHandler
+  .word     DMA1_Stream4_IRQHandler
+  .word     DMA1_Stream5_IRQHandler
+  .word     DMA1_Stream6_IRQHandler
+  .word     ADC_IRQHandler                    /* ADC1、ADC2、ADC3 共用 */
+  .word     CAN1_TX_IRQHandler
+  .word     CAN1_RX0_IRQHandler               /* CAN1 接收 FIFO 0 */
+  .word     CAN1_RX1_IRQHandler               /* CAN1 接收 FIFO 1 */
+  .word     CAN1_SCE_IRQHandler               /* CAN1 状态变化和错误 */
+  .word     EXTI9_5_IRQHandler                /* 外部中断线 5 至 9 共用 */
+  .word     TIM1_BRK_TIM9_IRQHandler          /* TIM1 刹车与 TIM9 共用 */
+  .word     TIM1_UP_TIM10_IRQHandler          /* TIM1 更新与 TIM10 共用 */
+  .word     TIM1_TRG_COM_TIM11_IRQHandler     /* TIM1 触发、换相与 TIM11 共用 */
+  .word     TIM1_CC_IRQHandler                /* TIM1 捕获比较 */
+  .word     TIM2_IRQHandler
+  .word     TIM3_IRQHandler
+  .word     TIM4_IRQHandler
+  .word     I2C1_EV_IRQHandler
+  .word     I2C1_ER_IRQHandler
+  .word     I2C2_EV_IRQHandler
+  .word     I2C2_ER_IRQHandler
+  .word     SPI1_IRQHandler
+  .word     SPI2_IRQHandler
+  .word     USART1_IRQHandler
+  .word     USART2_IRQHandler
+  .word     USART3_IRQHandler
+  .word     EXTI15_10_IRQHandler              /* 外部中断线 10 至 15 共用 */
+  .word     RTC_Alarm_IRQHandler              /* RTC 闹钟 A、B 经 EXTI 触发 */
+  .word     OTG_FS_WKUP_IRQHandler            /* USB OTG FS 经 EXTI 唤醒 */
+  .word     TIM8_BRK_TIM12_IRQHandler         /* TIM8 刹车与 TIM12 共用 */
+  .word     TIM8_UP_TIM13_IRQHandler          /* TIM8 更新与 TIM13 共用 */
+  .word     TIM8_TRG_COM_TIM14_IRQHandler     /* TIM8 触发、换相与 TIM14 共用 */
+  .word     TIM8_CC_IRQHandler                /* TIM8 捕获比较 */
+  .word     DMA1_Stream7_IRQHandler
+  .word     FSMC_IRQHandler
+  .word     SDIO_IRQHandler
+  .word     TIM5_IRQHandler
+  .word     SPI3_IRQHandler
+  .word     UART4_IRQHandler
+  .word     UART5_IRQHandler
+  .word     TIM6_DAC_IRQHandler               /* TIM6 与 DAC 两个通道的欠载错误共用 */
+  .word     TIM7_IRQHandler
+  .word     DMA2_Stream0_IRQHandler
+  .word     DMA2_Stream1_IRQHandler
+  .word     DMA2_Stream2_IRQHandler
+  .word     DMA2_Stream3_IRQHandler
+  .word     DMA2_Stream4_IRQHandler
+  .word     ETH_IRQHandler
+  .word     ETH_WKUP_IRQHandler               /* 以太网经 EXTI 唤醒 */
+  .word     CAN2_TX_IRQHandler
+  .word     CAN2_RX0_IRQHandler               /* CAN2 接收 FIFO 0 */
+  .word     CAN2_RX1_IRQHandler               /* CAN2 接收 FIFO 1 */
+  .word     CAN2_SCE_IRQHandler               /* CAN2 状态变化和错误 */
+  .word     OTG_FS_IRQHandler
+  .word     DMA2_Stream5_IRQHandler
+  .word     DMA2_Stream6_IRQHandler
+  .word     DMA2_Stream7_IRQHandler
+  .word     USART6_IRQHandler
+  .word     I2C3_EV_IRQHandler
+  .word     I2C3_ER_IRQHandler
+  .word     OTG_HS_EP1_OUT_IRQHandler         /* USB OTG HS 端点 1 的 OUT 中断 */
+  .word     OTG_HS_EP1_IN_IRQHandler          /* USB OTG HS 端点 1 的 IN 中断 */
+  .word     OTG_HS_WKUP_IRQHandler            /* USB OTG HS 经 EXTI 唤醒 */
+  .word     OTG_HS_IRQHandler
+  .word     DCMI_IRQHandler
+  .word     0                                 /* CRYP 向量槽位，此处填 0。 */
+  .word     HASH_RNG_IRQHandler               /* 哈希与随机数发生器的向量槽位 */
+  .word     FPU_IRQHandler
                          
                          
 
   .size  g_pfnVectors, .-g_pfnVectors
 
-/*******************************************************************************
-*
-* Provide weak aliases for each Exception handler to the Default_Handler. 
-* As they are weak aliases, any function with the same name will override 
-* this definition.
-* 
-*******************************************************************************/
+/* 各中断入口均为 Default_Handler 的弱别名。定义同名处理函数即可覆盖默认入口。 */
    .weak      NMI_Handler
    .thumb_set NMI_Handler,Default_Handler
   

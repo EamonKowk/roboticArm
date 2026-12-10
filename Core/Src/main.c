@@ -24,20 +24,20 @@ typedef struct {
   OutputPin en;
 } StepperPins;
 
-/* Wiring order: STEP, DIR, EN. EN is active high on both D36A boards. */
+/* 每轴引脚依次为 STEP（脉冲）、DIR（方向）、EN（使能）。两块 D36A 的 EN 均为高电平有效。 */
 static const StepperPins steppers[STEPPER_COUNT] = {
-  {{GPIOC, GPIO_PIN_6}, {GPIOC, GPIO_PIN_7}, {GPIOD, GPIO_PIN_6}}, /* board 1, A */
-  {{GPIOC, GPIO_PIN_8}, {GPIOC, GPIO_PIN_9}, {GPIOD, GPIO_PIN_7}}, /* board 1, B */
-  {{GPIOF, GPIO_PIN_6}, {GPIOC, GPIO_PIN_0}, {GPIOE, GPIO_PIN_3}}, /* board 2, A */
-  {{GPIOF, GPIO_PIN_7}, {GPIOC, GPIO_PIN_1}, {GPIOE, GPIO_PIN_2}}, /* board 2, B */
+  {{GPIOC, GPIO_PIN_6}, {GPIOC, GPIO_PIN_7}, {GPIOD, GPIO_PIN_6}}, /* M1 经 CN1 接第一块驱动板 A 路 */
+  {{GPIOC, GPIO_PIN_8}, {GPIOC, GPIO_PIN_9}, {GPIOD, GPIO_PIN_7}}, /* M2 经 CN1 接第一块驱动板 B 路 */
+  {{GPIOF, GPIO_PIN_6}, {GPIOC, GPIO_PIN_0}, {GPIOE, GPIO_PIN_3}}, /* M3 经 CN3 接第二块驱动板 A 路 */
+  {{GPIOF, GPIO_PIN_7}, {GPIOC, GPIO_PIN_1}, {GPIOE, GPIO_PIN_2}}, /* M4 经 CN3 接第二块驱动板 B 路 */
 };
 
 typedef struct {
-  int16_t pulses;            /* Sign selects DIR. Zero leaves this axis idle. */
-  uint16_t half_period_ms;   /* Time high and time low, at least 1 ms for a moving axis. */
+  int16_t pulses;            /* 正负号决定去程方向，0 表示该轴不动。 */
+  uint16_t half_period_ms;   /* STEP 高、低电平各自持续的毫秒数，运动轴至少设为 1。 */
 } StepperCommand;
 
-/* Four axes start and reverse together. The sign is the outbound DIR. */
+/* 四轴一起启动。去程正值使 DIR 为高，负值使 DIR 为低，回程全部反向。 */
 #define TEST_PULSES_PER_LEG 200
 #define TEST_HALF_PERIOD_MS 5U
 static const StepperCommand simultaneous_move[STEPPER_COUNT] = {
@@ -114,7 +114,7 @@ static void Stepper_Move(const StepperCommand commands[], int32_t direction_sign
     return;
   }
 
-  HAL_Delay(5U);  /* DIR setup before the first rising edge. */
+  HAL_Delay(5U);  /* 先让 DIR 电平稳定，再发出第一个 STEP 上升沿。 */
   uint32_t start_ms = HAL_GetTick();
   for (uint32_t i = 0U; i < STEPPER_COUNT; ++i)
   {
@@ -126,7 +126,7 @@ static void Stepper_Move(const StepperCommand commands[], int32_t direction_sign
     }
   }
 
-  /* SysTick wakes the CPU every millisecond. Each axis has its own pulse train. */
+  /* SysTick 每毫秒唤醒 CPU，各轴按自己的半周期翻转 STEP。 */
   while (moving != 0U)
   {
     __WFI();
@@ -142,7 +142,7 @@ static void Stepper_Move(const StepperCommand commands[], int32_t direction_sign
       WritePin(steppers[i].step, axes[i].level);
       if (axes[i].level == GPIO_PIN_RESET)
       {
-        /* Finish on a falling edge so the final pulse has its full high time. */
+        /* 在下降沿计数，确保最后一个脉冲也保持完整的高电平时长。 */
         if (--axes[i].pulses_left == 0U)
         {
           --moving;
@@ -164,7 +164,7 @@ static void Servo_PWM_Start(void)
     timer_hz *= 2U;
   }
 
-  /* Count in microseconds. One PWM frame is 20 ms. */
+  /* PA6 输出 TIM3_CH1 的 PWM。定时器每 1 µs 计数一次，每帧 20 ms（50 Hz）。 */
   TIM3->PSC = timer_hz / 1000000U - 1U;
   TIM3->ARR = 20000U - 1U;
   TIM3->CCR1 = servo_pulse_us[0];
@@ -188,7 +188,7 @@ static void Servo_PWM_Start(void)
   TIM3->CR1 |= TIM_CR1_CEN;
 }
 
-/* TIM3 generates one update per 20 ms frame, even during stepper delays. */
+/* 步进电机运动期间，TIM3 仍每 20 ms 触发更新中断，每 50 帧切换一次夹爪脉宽。 */
 void TIM3_IRQHandler(void)
 {
   static uint32_t frames = 0U;
@@ -207,41 +207,30 @@ void TIM3_IRQHandler(void)
 int main(void)
 {
   /* USER CODE BEGIN 1 */
-
   /* USER CODE END 1 */
 
-  /* MCU Configuration--------------------------------------------------------*/
-
-  /* Reset of all peripherals, Initializes the Flash interface and the Systick. */
   HAL_Init();
 
   /* USER CODE BEGIN Init */
-
   /* USER CODE END Init */
 
-  /* Configure the system clock */
   SystemClock_Config();
 
   /* USER CODE BEGIN SysInit */
-
   /* USER CODE END SysInit */
 
-  /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_USART1_UART_Init();
   /* USER CODE BEGIN 2 */
   Stepper_Init();
   Servo_PWM_Start();
   Stepper_SetEnabled(simultaneous_move, GPIO_PIN_SET);
-  HAL_Delay(10U);  /* Wake both D36A boards before starting the first move. */
+  HAL_Delay(10U);  /* 使能后等待 10 ms，让两块 D36A 就绪再发脉冲。 */
   /* USER CODE END 2 */
-
-  /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
   {
     /* USER CODE END WHILE */
-
     /* USER CODE BEGIN 3 */
     Stepper_Move(simultaneous_move, 1);
     Stepper_Move(simultaneous_move, -1);
@@ -249,23 +238,15 @@ int main(void)
   /* USER CODE END 3 */
 }
 
-/**
-  * @brief System Clock Configuration
-  * @retval None
-  */
+/* 系统时钟直接使用 16 MHz 的 HSI，AHB、APB1 和 APB2 均不分频。 */
 void SystemClock_Config(void)
 {
   RCC_OscInitTypeDef RCC_OscInitStruct = {0};
   RCC_ClkInitTypeDef RCC_ClkInitStruct = {0};
 
-  /** Configure the main internal regulator output voltage
-  */
   __HAL_RCC_PWR_CLK_ENABLE();
   __HAL_PWR_VOLTAGESCALING_CONFIG(PWR_REGULATOR_VOLTAGE_SCALE1);
 
-  /** Initializes the RCC Oscillators according to the specified parameters
-  * in the RCC_OscInitTypeDef structure.
-  */
   RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI;
   RCC_OscInitStruct.HSIState = RCC_HSI_ON;
   RCC_OscInitStruct.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
@@ -275,8 +256,6 @@ void SystemClock_Config(void)
     Error_Handler();
   }
 
-  /** Initializes the CPU, AHB and APB buses clocks
-  */
   RCC_ClkInitStruct.ClockType = RCC_CLOCKTYPE_HCLK|RCC_CLOCKTYPE_SYSCLK
                               |RCC_CLOCKTYPE_PCLK1|RCC_CLOCKTYPE_PCLK2;
   RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_HSI;
@@ -290,20 +269,13 @@ void SystemClock_Config(void)
   }
 }
 
-/**
-  * @brief USART1 Initialization Function
-  * @param None
-  * @retval None
-  */
+/* USART1 连接板载 CH340，串口格式为 115200、8N1。 */
 static void MX_USART1_UART_Init(void)
 {
 
   /* USER CODE BEGIN USART1_Init 0 */
-
   /* USER CODE END USART1_Init 0 */
-
   /* USER CODE BEGIN USART1_Init 1 */
-
   /* USER CODE END USART1_Init 1 */
   huart1.Instance = USART1;
   huart1.Init.BaudRate = 115200;
@@ -318,42 +290,27 @@ static void MX_USART1_UART_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN USART1_Init 2 */
-
   /* USER CODE END USART1_Init 2 */
 
 }
 
-/**
-  * @brief GPIO Initialization Function
-  * @param None
-  * @retval None
-  */
 static void MX_GPIO_Init(void)
 {
   /* USER CODE BEGIN MX_GPIO_Init_1 */
-
   /* USER CODE END MX_GPIO_Init_1 */
 
-  /* GPIO Ports Clock Enable */
   __HAL_RCC_GPIOA_CLK_ENABLE();
 
   /* USER CODE BEGIN MX_GPIO_Init_2 */
-
   /* USER CODE END MX_GPIO_Init_2 */
 }
 
 /* USER CODE BEGIN 4 */
-
 /* USER CODE END 4 */
 
-/**
-  * @brief  This function is executed in case of error occurrence.
-  * @retval None
-  */
 void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
-  /* User can add his own implementation to report the HAL error return state */
   __disable_irq();
   while (1)
   {
@@ -361,18 +318,9 @@ void Error_Handler(void)
   /* USER CODE END Error_Handler_Debug */
 }
 #ifdef USE_FULL_ASSERT
-/**
-  * @brief  Reports the name of the source file and the source line number
-  *         where the assert_param error has occurred.
-  * @param  file: pointer to the source file name
-  * @param  line: assert_param error line source number
-  * @retval None
-  */
 void assert_failed(uint8_t *file, uint32_t line)
 {
   /* USER CODE BEGIN 6 */
-  /* User can add his own implementation to report the file name and line number,
-     ex: printf("Wrong parameters value: file %s on line %d\r\n", file, line) */
   /* USER CODE END 6 */
 }
 #endif /* USE_FULL_ASSERT */
