@@ -36,7 +36,7 @@ static const Channel pins[AXES] = {
 };
 
 /* 上电和查询时都报告固件中的映射，方便控制台识别旧固件。 */
-static const char pin_map[] = "AXISMAP CN1=SWAP_CHANNELS CN3=SWAP_CHANNELS\r\n";
+static const char pin_map[] = "AXISMAP CN1=SWAP_CHANNELS CN3=SWAP_CHANNELS TEST=RUN4\r\n";
 
 static void write_pin(Pin p, bool high)
 {
@@ -65,7 +65,7 @@ static void axis_pins_init(void)
         output_low(pins[i].step);
         output_low(pins[i].dir);
     }
-    output_low((Pin){GPIOA, GPIO_PIN_6}); /* H1 不启动舵机 PWM。 */
+    output_low((Pin){GPIOA, GPIO_PIN_6}); /* 待机时 H1 保持低电平。 */
     pins_ready = true;
 }
 
@@ -74,17 +74,61 @@ static void steps_low(void)
     for (unsigned i = 0; i < AXES; ++i) write_pin(pins[i].step, false);
 }
 
+/* H1 的 PA6 复用为 TIM3_CH1。PWM 由硬件维持，不阻塞 STEP 或串口。 */
+static void servo_set(uint16_t us)
+{
+    static uint16_t previous;
+    if (us == previous) return;
+    if (!us) {
+        TIM3->CCER = 0;
+        TIM3->CR1 = 0;
+        output_low((Pin){GPIOA, GPIO_PIN_6});
+    } else if (!previous) {
+        __HAL_RCC_TIM3_CLK_ENABLE();
+        uint32_t clock = HAL_RCC_GetPCLK1Freq();
+        if (RCC->CFGR & RCC_CFGR_PPRE1) clock *= 2u;
+        TIM3->PSC = clock / 1000000u - 1u;
+        TIM3->ARR = 19999u;
+        TIM3->CCR1 = us;
+        TIM3->CCMR1 = TIM_CCMR1_OC1M_2 | TIM_CCMR1_OC1M_1 | TIM_CCMR1_OC1PE;
+        TIM3->CR1 = TIM_CR1_ARPE;
+        TIM3->EGR = TIM_EGR_UG;
+        TIM3->SR = 0;
+        GPIO_InitTypeDef pin = {
+            .Pin = GPIO_PIN_6, .Mode = GPIO_MODE_AF_PP, .Pull = GPIO_NOPULL,
+            .Speed = GPIO_SPEED_FREQ_LOW, .Alternate = GPIO_AF2_TIM3
+        };
+        HAL_GPIO_Init(GPIOA, &pin);
+        TIM3->CCER = TIM_CCER_CC1E;
+        TIM3->CR1 |= TIM_CR1_CEN;
+    } else {
+        TIM3->CCR1 = us;
+    }
+    previous = us;
+}
+
 /* 只在边沿或状态改变时写引脚。切换选择不释放先前已使能的轴。 */
 static void sync_outputs(AxisEvent event)
 {
     static bool was_high;
     if (was_high && !axis.high) steps_low();
-    if (event == AX_ARMED || event == AX_FREE) {
+    if (event == AX_RUN || event == AX_TURN) {
+        for (unsigned i = 0; i < AXES; ++i)
+            write_pin(pins[i].dir, axis.cycle_dir * axis_sign(i) > 0);
+    }
+    if (event == AX_ARMED || event == AX_FREE || event == AX_RUN) {
         for (unsigned i = 0; i < AXES; ++i)
             write_pin(pins[i].en, (axis.enabled & (1u << i)) != 0);
     }
     if (event == AX_MOVE) write_pin(pins[axis.sel - 1].dir, axis.direction > 0);
-    if (!was_high && axis.high) write_pin(pins[axis.sel - 1].step, true);
+    if (!was_high && axis.high) {
+        if (axis.cycling) {
+            for (unsigned i = 0; i < AXES; ++i) write_pin(pins[i].step, true);
+        } else {
+            write_pin(pins[axis.sel - 1].step, true);
+        }
+    }
+    servo_set(axis.servo_us);
     was_high = axis.high;
 }
 
@@ -95,9 +139,15 @@ static void report(AxisEvent event)
         [AX_MOVE] = "MOVE", [AX_DONE] = "DONE", [AX_STOP] = "STOP",
         [AX_FREE] = "FREE", [AX_IDLE] = "IDLE", [AX_WAIT] = "WAIT",
         [AX_RANGE] = "RANGE", [AX_LOCKED] = "LOCKED", [AX_BUSY] = "BUSY",
-        [AX_INVALID] = "INVALID", [AX_FAULT] = "FAULT"
+        [AX_INVALID] = "INVALID", [AX_FAULT] = "FAULT",
+        [AX_PENDING] = "PENDING", [AX_RUN] = "RUN", [AX_LINK_LOST] = "LINK_LOST"
     };
-    if (event == AX_NONE) return;
+    if (event == AX_NONE || event == AX_TURN) return;
+    if (event == AX_PONG) {
+        if (HAL_UART_Transmit(&huart1, (uint8_t *)"~\r\n", 3u, 5u) != HAL_OK)
+            Error_Handler();
+        return;
+    }
     if (event == AX_STATUS &&
         HAL_UART_Transmit(&huart1, (uint8_t *)pin_map, sizeof pin_map - 1U, 25u) != HAL_OK)
         Error_Handler();
@@ -107,7 +157,8 @@ static void report(AxisEvent event)
         "AXIS1 %s sel=%u arm=%u en=%u%u%u%u pos=%d,%d,%d,%d left=%u\r\n",
         label[event], (unsigned)axis.sel, (unsigned)axis.armed,
         en & 1u, (en >> 1) & 1u, (en >> 2) & 1u, (en >> 3) & 1u,
-        axis.pos[0], axis.pos[1], axis.pos[2], axis.pos[3], (unsigned)axis.left);
+        axis_position(&axis, 0), axis_position(&axis, 1),
+        axis_position(&axis, 2), axis_position(&axis, 3), (unsigned)axis.left);
     if (n <= 0 || (unsigned)n >= sizeof msg ||
         HAL_UART_Transmit(&huart1, (uint8_t *)msg, (uint16_t)n, 25u) != HAL_OK)
         Error_Handler();
