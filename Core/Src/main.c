@@ -1,9 +1,13 @@
 #include "main.h"
+/* USER CODE BEGIN Includes */
+#include "grip_control.h"
+#include <stdio.h>
+/* USER CODE END Includes */
+
 UART_HandleTypeDef huart1;
 
 /* USER CODE BEGIN PV */
-static const uint16_t servo_pulse_us[] = {1500U, 1300U, 1500U, 1700U};
-static volatile uint32_t stepper_completed_moves = 0U;
+static Grip grip;
 /* USER CODE END PV */
 
 void SystemClock_Config(void);
@@ -11,196 +15,76 @@ static void MX_GPIO_Init(void);
 static void MX_USART1_UART_Init(void);
 
 /* USER CODE BEGIN 0 */
-#define STEPPER_COUNT 4U
-
-typedef struct {
-  GPIO_TypeDef *port;
-  uint16_t pin;
-} OutputPin;
-
-typedef struct {
-  OutputPin step;
-  OutputPin dir;
-  OutputPin en;
-} StepperPins;
-
-/* 每轴引脚依次为 STEP（脉冲）、DIR（方向）、EN（使能）。两块 D36A 的 EN 均为高电平有效。 */
-static const StepperPins steppers[STEPPER_COUNT] = {
-  {{GPIOC, GPIO_PIN_6}, {GPIOC, GPIO_PIN_7}, {GPIOD, GPIO_PIN_6}}, /* M1 经 CN1 接第一块驱动板 A 路 */
-  {{GPIOC, GPIO_PIN_8}, {GPIOC, GPIO_PIN_9}, {GPIOD, GPIO_PIN_7}}, /* M2 经 CN1 接第一块驱动板 B 路 */
-  {{GPIOF, GPIO_PIN_6}, {GPIOC, GPIO_PIN_0}, {GPIOE, GPIO_PIN_3}}, /* M3 经 CN3 接第二块驱动板 A 路 */
-  {{GPIOF, GPIO_PIN_7}, {GPIOC, GPIO_PIN_1}, {GPIOE, GPIO_PIN_2}}, /* M4 经 CN3 接第二块驱动板 B 路 */
-};
-
-typedef struct {
-  int16_t pulses;            /* 正负号决定去程方向，0 表示该轴不动。 */
-  uint16_t half_period_ms;   /* STEP 高、低电平各自持续的毫秒数，运动轴至少设为 1。 */
-} StepperCommand;
-
-/* 四轴一起启动。去程正值使 DIR 为高，负值使 DIR 为低，回程全部反向。 */
-#define TEST_PULSES_PER_LEG 200
-#define TEST_HALF_PERIOD_MS 5U
-static const StepperCommand simultaneous_move[STEPPER_COUNT] = {
-  { TEST_PULSES_PER_LEG, TEST_HALF_PERIOD_MS},  /* M1 */
-  {-TEST_PULSES_PER_LEG, TEST_HALF_PERIOD_MS},  /* M2 */
-  { TEST_PULSES_PER_LEG, TEST_HALF_PERIOD_MS},  /* M3 */
-  {-TEST_PULSES_PER_LEG, TEST_HALF_PERIOD_MS},  /* M4 */
-};
-
-static void WritePin(OutputPin pin, GPIO_PinState level)
+/* 与四轴固件使用同一引脚表。所有 EN、STEP、DIR 保持低电平。 */
+static void pins_low(GPIO_TypeDef *port, uint16_t mask)
 {
-  HAL_GPIO_WritePin(pin.port, pin.pin, level);
+    GPIO_InitTypeDef pin = {
+        .Pin = mask, .Mode = GPIO_MODE_OUTPUT_PP,
+        .Pull = GPIO_NOPULL, .Speed = GPIO_SPEED_FREQ_LOW
+    };
+    HAL_GPIO_WritePin(port, mask, GPIO_PIN_RESET);
+    HAL_GPIO_Init(port, &pin);
 }
 
-static void InitOutputLow(OutputPin pin)
+static void idle_outputs(void)
 {
-  GPIO_InitTypeDef config = {0};
-  config.Pin = pin.pin;
-  config.Mode = GPIO_MODE_OUTPUT_PP;
-  config.Pull = GPIO_NOPULL;
-  config.Speed = GPIO_SPEED_FREQ_LOW;
-  WritePin(pin, GPIO_PIN_RESET);
-  HAL_GPIO_Init(pin.port, &config);
+    __HAL_RCC_GPIOA_CLK_ENABLE();
+    __HAL_RCC_GPIOC_CLK_ENABLE();
+    __HAL_RCC_GPIOD_CLK_ENABLE();
+    __HAL_RCC_GPIOE_CLK_ENABLE();
+    __HAL_RCC_GPIOF_CLK_ENABLE();
+    pins_low(GPIOA, GPIO_PIN_6);
+    pins_low(GPIOD, GPIO_PIN_6 | GPIO_PIN_7);
+    pins_low(GPIOE, GPIO_PIN_2 | GPIO_PIN_3);
+    pins_low(GPIOC, GPIO_PIN_0 | GPIO_PIN_1 | GPIO_PIN_6 | GPIO_PIN_7 | GPIO_PIN_8 | GPIO_PIN_9);
+    pins_low(GPIOF, GPIO_PIN_6 | GPIO_PIN_7);
 }
 
-static void Stepper_Init(void)
+static void pwm_init(void)
 {
-  __HAL_RCC_GPIOC_CLK_ENABLE();
-  __HAL_RCC_GPIOD_CLK_ENABLE();
-  __HAL_RCC_GPIOE_CLK_ENABLE();
-  __HAL_RCC_GPIOF_CLK_ENABLE();
-
-  for (uint32_t i = 0U; i < STEPPER_COUNT; ++i)
-  {
-    InitOutputLow(steppers[i].en);
-    InitOutputLow(steppers[i].step);
-    InitOutputLow(steppers[i].dir);
-  }
+    /* PA6 输出 TIM3_CH1。HSI 16 MHz，计数 1 µs，周期 20 ms。 */
+    if (HAL_RCC_GetPCLK1Freq() != 16000000u || (RCC->CFGR & RCC_CFGR_PPRE1))
+        Error_Handler();
+    __HAL_RCC_TIM3_CLK_ENABLE();
+    TIM3->PSC = 15u;
+    TIM3->ARR = 19999u;
+    TIM3->CCR1 = 0u;
+    TIM3->CCMR1 = TIM_CCMR1_OC1M_2 | TIM_CCMR1_OC1M_1 | TIM_CCMR1_OC1PE;
+    TIM3->CR1 = TIM_CR1_ARPE;
+    TIM3->EGR = TIM_EGR_UG;
+    TIM3->CCER = TIM_CCER_CC1E;
+    TIM3->CR1 |= TIM_CR1_CEN;
+    GPIO_InitTypeDef pin = {
+        .Pin = GPIO_PIN_6, .Mode = GPIO_MODE_AF_PP,
+        .Pull = GPIO_PULLDOWN, .Speed = GPIO_SPEED_FREQ_LOW,
+        .Alternate = GPIO_AF2_TIM3
+    };
+    HAL_GPIO_Init(GPIOA, &pin);
 }
 
-static void Stepper_SetEnabled(const StepperCommand commands[], GPIO_PinState level)
+static void apply(const Grip *g, Reply reply)
 {
-  for (uint32_t i = 0U; i < STEPPER_COUNT; ++i)
-  {
-    if (commands[i].pulses != 0)
-    {
-      WritePin(steppers[i].en, level);
+    if (reply == SILENT) return;
+    /* CCR1 预装载，最迟下一帧生效，避免产生半个脉冲。 */
+    TIM3->CCR1 = g->enabled ? g->us : 0u;
+    static const char *const notes[] = {
+        [STATUS] = "", [STOPPED] = " STOP", [TIMEOUT] = " IDLE",
+        [LIMIT] = " LIMIT", [TOO_FAST] = " WAIT", [NEED_ARM] = " SEND_ARM",
+        [BAD_COMMAND] = " INVALID", [RX_FAULT] = " UART_ERROR"
+    };
+    char msg[100];
+    int n;
+    if (reply == MARK_OPEN || reply == MARK_GRASP) {
+        n = snprintf(msg, sizeof msg, "GRIP %s=%u\r\n",
+                     reply == MARK_OPEN ? "OPEN" : "GRASP", (unsigned)g->us);
+    } else {
+        n = snprintf(msg, sizeof msg, "GRIP %s us=%u open=%u grasp=%u%s\r\n",
+                     g->enabled ? "ON" : "OFF", (unsigned)g->us,
+                     (unsigned)g->open_us, (unsigned)g->grasp_us, notes[reply]);
     }
-  }
-}
-
-static void Stepper_Move(const StepperCommand commands[], int32_t direction_sign)
-{
-  struct {
-    uint32_t last_edge_ms;
-    uint16_t pulses_left;
-    GPIO_PinState level;
-  } axes[STEPPER_COUNT] = {0};
-  uint32_t moving = 0U;
-
-  for (uint32_t i = 0U; i < STEPPER_COUNT; ++i)
-  {
-    int32_t steps = commands[i].pulses * direction_sign;
-    if (steps == 0)
-    {
-      continue;
-    }
-    WritePin(steppers[i].dir, steps > 0 ? GPIO_PIN_SET : GPIO_PIN_RESET);
-    axes[i].pulses_left = (uint16_t)(steps > 0 ? steps : -steps);
-    ++moving;
-  }
-  if (moving == 0U)
-  {
-    return;
-  }
-
-  HAL_Delay(5U);  /* 先让 DIR 电平稳定，再发出第一个 STEP 上升沿。 */
-  uint32_t start_ms = HAL_GetTick();
-  for (uint32_t i = 0U; i < STEPPER_COUNT; ++i)
-  {
-    if (axes[i].pulses_left != 0U)
-    {
-      axes[i].last_edge_ms = start_ms;
-      axes[i].level = GPIO_PIN_SET;
-      WritePin(steppers[i].step, GPIO_PIN_SET);
-    }
-  }
-
-  /* SysTick 每毫秒唤醒 CPU，各轴按自己的半周期翻转 STEP。 */
-  while (moving != 0U)
-  {
-    __WFI();
-    uint32_t now = HAL_GetTick();
-    for (uint32_t i = 0U; i < STEPPER_COUNT; ++i)
-    {
-      if (axes[i].pulses_left == 0U || now - axes[i].last_edge_ms < commands[i].half_period_ms)
-      {
-        continue;
-      }
-      axes[i].last_edge_ms = now;
-      axes[i].level = (axes[i].level == GPIO_PIN_SET) ? GPIO_PIN_RESET : GPIO_PIN_SET;
-      WritePin(steppers[i].step, axes[i].level);
-      if (axes[i].level == GPIO_PIN_RESET)
-      {
-        /* 在下降沿计数，确保最后一个脉冲也保持完整的高电平时长。 */
-        if (--axes[i].pulses_left == 0U)
-        {
-          --moving;
-        }
-      }
-    }
-  }
-  ++stepper_completed_moves;
-}
-
-static void Servo_PWM_Start(void)
-{
-  __HAL_RCC_GPIOA_CLK_ENABLE();
-  __HAL_RCC_TIM3_CLK_ENABLE();
-
-  uint32_t timer_hz = HAL_RCC_GetPCLK1Freq();
-  if ((RCC->CFGR & RCC_CFGR_PPRE1) != 0U)
-  {
-    timer_hz *= 2U;
-  }
-
-  /* PA6 输出 TIM3_CH1 的 PWM。定时器每 1 µs 计数一次，每帧 20 ms（50 Hz）。 */
-  TIM3->PSC = timer_hz / 1000000U - 1U;
-  TIM3->ARR = 20000U - 1U;
-  TIM3->CCR1 = servo_pulse_us[0];
-  TIM3->CCMR1 = TIM_CCMR1_OC1M_2 | TIM_CCMR1_OC1M_1 | TIM_CCMR1_OC1PE;
-  TIM3->CR1 = TIM_CR1_ARPE;
-  TIM3->EGR = TIM_EGR_UG;
-  TIM3->SR = 0U;
-
-  GPIO_InitTypeDef pin = {0};
-  pin.Pin = GPIO_PIN_6;
-  pin.Mode = GPIO_MODE_AF_PP;
-  pin.Pull = GPIO_NOPULL;
-  pin.Speed = GPIO_SPEED_FREQ_LOW;
-  pin.Alternate = GPIO_AF2_TIM3;
-  HAL_GPIO_Init(GPIOA, &pin);
-
-  TIM3->CCER = TIM_CCER_CC1E;
-  HAL_NVIC_SetPriority(TIM3_IRQn, 2U, 0U);
-  HAL_NVIC_EnableIRQ(TIM3_IRQn);
-  TIM3->DIER = TIM_DIER_UIE;
-  TIM3->CR1 |= TIM_CR1_CEN;
-}
-
-/* 步进电机运动期间，TIM3 仍每 20 ms 触发更新中断，每 50 帧切换一次夹爪脉宽。 */
-void TIM3_IRQHandler(void)
-{
-  static uint32_t frames = 0U;
-  static uint32_t position = 0U;
-
-  TIM3->SR = ~TIM_SR_UIF;
-  if (++frames == 50U)
-  {
-    frames = 0U;
-    position = (position + 1U) % (sizeof(servo_pulse_us) / sizeof(servo_pulse_us[0]));
-    TIM3->CCR1 = servo_pulse_us[position];
-  }
+    if (n <= 0 || (unsigned)n >= sizeof msg ||
+        HAL_UART_Transmit(&huart1, (uint8_t *)msg, (uint16_t)n, 25u) != HAL_OK)
+        Error_Handler();
 }
 /* USER CODE END 0 */
 
@@ -212,6 +96,7 @@ int main(void)
   HAL_Init();
 
   /* USER CODE BEGIN Init */
+  idle_outputs();  /* 四轴禁用，PA6 先保持低电平。 */
   /* USER CODE END Init */
 
   SystemClock_Config();
@@ -222,18 +107,26 @@ int main(void)
   MX_GPIO_Init();
   MX_USART1_UART_Init();
   /* USER CODE BEGIN 2 */
-  Stepper_Init();
-  Servo_PWM_Start();
-  Stepper_SetEnabled(simultaneous_move, GPIO_PIN_SET);
-  HAL_Delay(10U);  /* 使能后等待 10 ms，让两块 D36A 就绪再发脉冲。 */
+  pwm_init();
+  grip_init(&grip);
+  apply(&grip, STATUS);
   /* USER CODE END 2 */
   /* USER CODE BEGIN WHILE */
   while (1)
   {
     /* USER CODE END WHILE */
     /* USER CODE BEGIN 3 */
-    Stepper_Move(simultaneous_move, 1);
-    Stepper_Move(simultaneous_move, -1);
+    uint32_t now = HAL_GetTick();
+    apply(&grip, grip_tick(&grip, now));
+    uint32_t sr = USART1->SR;
+    if (sr & (USART_SR_ORE | USART_SR_FE | USART_SR_NE | USART_SR_PE)) {
+        (void)USART1->DR;  /* 已读 SR，读 DR 清错误。 */
+        grip_input(&grip, 'X', now);
+        apply(&grip, RX_FAULT);
+    } else if (sr & USART_SR_RXNE) {
+        char c = (char)USART1->DR;
+        apply(&grip, grip_input(&grip, c, now));
+    }
   }
   /* USER CODE END 3 */
 }
@@ -290,6 +183,8 @@ static void MX_USART1_UART_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN USART1_Init 2 */
+  /* 串口跳线未接时 RX 保持空闲高电平。 */
+  MODIFY_REG(GPIOA->PUPDR, GPIO_PUPDR_PUPD10, GPIO_PUPDR_PUPD10_0);
   /* USER CODE END USART1_Init 2 */
 
 }
@@ -312,6 +207,8 @@ void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
   __disable_irq();
+  __HAL_RCC_GPIOA_CLK_ENABLE();
+  pins_low(GPIOA, GPIO_PIN_6);
   while (1)
   {
   }
