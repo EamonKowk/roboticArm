@@ -1,6 +1,8 @@
-# 机械臂四轴识别 · test/axis-id
+# Hunters 机械臂 · 四轴识别（main）
 
 目标是确定 M1～M4 分别带动哪个关节，并记录每个关节的正方向。使用工程原有的 `roboticArm` 编译目标，入口在 `Core/Src/main.c`。本版不发舵机 PWM，不循环转动，不自动回零。复位后四路 EN 都为低电平。
+
+**版本提醒**　当前 `main` 上电不产生步进脉冲。旧版四轴程序（提交 `2819837` 及其对应的构建产物）会自动往复运动。切换分支后请重新构建并确认串口显示 `AXIS1` 后再开驱动电源。夹爪单测保留在 `test/gripper`。
 
 ## 接线对照
 
@@ -17,7 +19,7 @@
 
 1. 固定底座，夹爪空载。用可靠的支架或吊带托住大臂、前臂，给试探方向留少量余量，避免硬顶。让人在机械臂下落和扫动范围以外操作，确保随时能切断驱动电源。不要用手托住关节试机。
 2. 断开两块 D36A 的动力电源，确认放电后再检查电机插头和排线。断开 H1 舵机和 P1 舵机电源。不带电插拔电机或改变拨码。核对两板供电、电流档位与电机额定值。保持 STM32 与驱动板共地。
-3. 在本分支根目录打开 PowerShell。先核对分支名和编译结果，分别执行命令。若构建出错或分支不对，停止操作。主分支同名固件会同时驱动四轴。
+3. 在原工程根目录打开 PowerShell，确认第一行输出为 `main`，再依次执行后两行。也可以在 CLion 中重新加载 CMake 并构建 Debug 下的 `roboticArm`。若构建出错，请勿使用旧 ELF 烧录。
 
 ~~~powershell
 git branch --show-current
@@ -95,4 +97,31 @@ AXIS1 STATUS sel=0 arm=0 en=0000 pos=0,0,0,0 left=0
 New-Item -ItemType Directory -Force -Path build | Out-Null
 gcc -std=c11 -Wall -Wextra -Werror -pedantic -ICore/Inc Core/Src/axis_id.c tests/test_axis_id.c -o build/test_axis_id.exe
 .\build\test_axis_id.exe
+~~~
+
+## 项目硬件
+
+| 部件 | 型号 |
+| --- | --- |
+| 主控 | STM32F407ZGT6 |
+| 步进电机 | MS42CG × 4 |
+| 驱动模块 | D36AX1 × 2 |
+| 舵机 | 众灵科技 ZP10S |
+| 电源模块 | HJ-DC12 |
+| 摄像头 | 立创庐山派 K230 |
+
+## 原工程蓝牙烧录备忘
+
+本次识别使用 MiniDAP 烧录和 CH340 串口控制。以下保留原项目的蓝牙下载命令，仅适用于已经配置好串口引导程序和蓝牙连接的场景。烧录期间保持驱动电源断开。按电脑实际情况替换示例中的 COM 端口。
+
+~~~powershell
+$cli = (Get-Command STM32_Programmer_CLI.exe -ErrorAction SilentlyContinue).Source
+if (-not $cli) {
+    $cli = Get-ChildItem 'D:\Program Files\ST' -Recurse -Filter STM32_Programmer_CLI.exe -ErrorAction SilentlyContinue |
+        Select-Object -First 1 -ExpandProperty FullName
+}
+$cli
+
+& $cli -c port=COM5 br=9600 P=EVEN
+& $cli -c port=COM5 br=9600 P=EVEN -w ".\build\Debug\roboticArm.elf" -v
 ~~~
