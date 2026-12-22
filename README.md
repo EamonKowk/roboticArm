@@ -1,6 +1,12 @@
 # Hunters 机械臂 · 四轴与夹爪联动测试（main）
 
-使用 `roboticArm` 目标，入口在 `Core/Src/main.c`。上电或复位后四路 EN 和 STEP 均为低，PA6 不发 PWM。用同版 `axis_console.ps1` 手动启动，**T 后按 Y** 让四轴和夹爪一起循环，**空格或 X** 停步并保持。保留单轴点动，未实现自动回零。
+使用 `roboticArm` 目标，入口在 `Core/Src/main.c`。
+
+> **当前默认 `SERVO_TEST_MODE=1`：上电/复位后四个步进轴保持禁用（四路 EN 低）。PA6 先等待 2 秒（无 PWM），再输出 `SERVO_RESET_US`（1500 µs 复位/张开，保持 3 秒），然后以 `SERVO_RAMP_STEP_US`/`SERVO_RAMP_STEP_MS` 平滑过渡到 `SERVO_TEST_US`（当前夹紧候选 1000 µs）并保持。启动时 USART1 打印 `SERVO BOOT ...`，随后打印 `SERVO RESET`、`SERVO RAMP`、`SERVO DONE`。实测减小脉宽为夹紧方向；允许范围 1000–1700 µs。舵机从 P1 独立供电并共地；改值后需要重新编译烧录。**
+>
+> 其他模式保留：`AUTO_FOUR_AXIS_TEST=1` 且 `SERVO_TEST_MODE=0` 是四轴自动往返；两个都置 0 是原来的手动控制台。下文从「准备和烧录」开始的控制台步骤仅在手动模式下适用。
+
+控制台模式（`AUTO_FOUR_AXIS_TEST=0` 且 `SERVO_TEST_MODE=0`）下：上电或复位后四路 EN 和 STEP 均为低，PA6 不发 PWM；用同版 `axis_console.ps1` 手动启动，**T 后按 Y** 让四轴和夹爪一起循环，**空格或 X** 停步并保持。保留单轴点动，未实现自动回零。
 
 **适用硬件**　扩展板 7 的 CN1 和 CN3 均已在元件面旋转 180°，并已断电核对下表。当前 `main` 直接使用复测后的固定映射。旧版 `test/stepper-d36a` 和四轴提交 `2819837` 会在上电后自动往复。前一版反焊固件只支持点动，没有 `TEST=RUN4` 标识。固件和控制台应从同一版 `main` 构建和运行。
 
@@ -18,6 +24,24 @@
 编号以 PCB 方焊盘为 1 脚。两座 1、2 脚均接 GND，3～8 脚依次为 ST1、ST2、DIR1、DIR2、EN1、EN2。驱动板的 5V 和 ADC 分别落在扩展板 9、10 两个独立空焊盘上，确认没有互相短接或对地短路。更换排线、改焊或更换扩展板后要重新断电核对。
 
 H1 信号脚接 PA6（TIM3_CH1），舵机从扩展板 P1 单独供电，控制信号共地。检查 H1 的信号、正极、地及舵机供电规格。不要从调试器或主控 3.3 V 脚给舵机供电。
+
+## 舵机固定脉宽测试模式（当前默认）
+
+- `SERVO_TEST_MODE=1` 时，上电只初始化四路 EN/STEP/DIR 为低电平，不会给步进电机发脉冲；随后先等待 `SERVO_BOOT_DELAY_MS`（2 s，PA6 无 PWM），再 `servo_set(SERVO_RESET_US)`，保持 `SERVO_RESET_HOLD_MS`（3 s），然后用 `servo_ramp()` 平滑过渡到 `SERVO_TEST_US` 并保持，PA6 输出 50 Hz PWM。
+- `SERVO_RESET_US` 固定为 1500 µs，作为复位/张开位置；`SERVO_TEST_US` 当前 1000 µs，是夹紧候选值。减小脉宽为夹紧方向，试验窗口为 1000–1700 µs。
+- 当前顺序是等待 P1 稳定 → 复位/张开 → 平滑过渡 → 夹紧候选：`SERVO_BOOT_DELAY_MS=2000`、`SERVO_RESET_US=1500`、`SERVO_RESET_HOLD_MS=3000`、`SERVO_RAMP_STEP_US=5`、`SERVO_RAMP_STEP_MS=20`、`SERVO_TEST_US=1000`（1500→1000 约 2 秒）。找到夹紧值后再把这两个脉宽用于正式动作。
+- 上电/复位后 USART1 会输出 `SERVO BOOT wait=... reset=... hold=... ramp=... test=...`，随后在阶段切换时输出 `SERVO RESET`、`SERVO RAMP`、`SERVO DONE`（115200 8N1，板载 CH340）。如果单片机在舵机动作时被拉低重启，会重复看到 `SERVO BOOT`。
+- 舵机必须由扩展板 P1 独立供电并和主控共地；不要从调试器或主控 3.3 V 供电。H1 信号线接 PA6。
+- 夹爪卡住、顶到限位或发出堵转声时立即切断舵机电源；不要长时间停在机械端点。
+- 不要同时把 `AUTO_FOUR_AXIS_TEST` 和 `SERVO_TEST_MODE` 设为 1，编译会报错。
+
+## 自动四轴测试模式（AUTO_FOUR_AXIS_TEST=1）
+
+- 上电后 `axis_pins_init()` 先把四路 EN、STEP、DIR 和 PA6 拉低，随后 `auto_cycle_init()` 把四路 EN 拉高并等待 100 ms。
+- 主循环反复执行 `auto_cycle_once()`：四轴同时发 200 个 STEP 上升沿（首程 M1/M3 的 DIR 为高，M2/M4 为低），换向后再发 200 个；每步高低电平各 5 ms，标称 100 Hz，单程约 2 s。
+- 不驱动 PA6 舵机，不处理串口命令，没有心跳、停止或释放命令；要停止只能切断驱动动力电源。
+- 建议先脱开机械臂或让电机空转测试。如果要装机械臂测试，先按上面接线表核对，并按细分数和减速比计算每程角度。
+- 切回控制台模式：在 `Core/Src/main.c` 把 `AUTO_FOUR_AXIS_TEST` 和 `SERVO_TEST_MODE` 都改为 `0`，重新编译烧录，再按后面控制台的说明操作。
 
 ## 准备和烧录
 

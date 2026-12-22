@@ -7,7 +7,39 @@
 UART_HandleTypeDef huart1;
 
 /* USER CODE BEGIN PV */
+/*
+ * 测试模式选择（两个开关不能同时为 1）：
+ *   AUTO_FOUR_AXIS_TEST=1：四轴上电自动 200 步正/反循环，不驱动舵机。
+ *   SERVO_TEST_MODE=1：四轴保持 EN 低，PA6 固定输出 SERVO_TEST_US 舵机脉宽。
+ *   两者都为 0：原来的串口控制台模式（axis_console.ps1）。
+ */
+#ifndef AUTO_FOUR_AXIS_TEST
+#define AUTO_FOUR_AXIS_TEST 0
+#endif
+#ifndef SERVO_TEST_MODE
+#define SERVO_TEST_MODE 1
+#endif
+/* 复位/张开位置：1500us 时实测为最大张角。 */
+#ifndef SERVO_RESET_US
+#define SERVO_RESET_US 1500u
+#endif
+/* 固定舵机测试脉宽，范围 1300..1700 us；当前夹紧候选值。 */
+#ifndef SERVO_TEST_US
+#define SERVO_TEST_US 1520openocd -f "C:/Users/huawei/Desktop/roboticArm/roboticArm/mini-hsdap.cfg" -c "program C:/Users/huawei/Documents/deepseek-harness/default-workspace/axis_review_build/fw/roboticArm.elf verify reset exit"u
+#endif
+/* 上电后先在复位/张开位置停留的时间，再转到夹紧候选值。 */
+#ifndef SERVO_RESET_HOLD_MS
+#define SERVO_RESET_HOLD_MS 1000u
+#endif
+#if AUTO_FOUR_AXIS_TEST && SERVO_TEST_MODE
+#error "AUTO_FOUR_AXIS_TEST and SERVO_TEST_MODE cannot both be 1"
+#endif
+#if SERVO_TEST_US < 1300u || SERVO_TEST_US > 1700u
+#error "SERVO_TEST_US must be within 1300..1700 us"
+#endif
+#if !AUTO_FOUR_AXIS_TEST && !SERVO_TEST_MODE
 static AxisState axis;
+#endif
 static bool pins_ready;
 /* USER CODE END PV */
 
@@ -35,8 +67,10 @@ static const Channel pins[AXES] = {
     {{GPIOF, GPIO_PIN_6}, {GPIOC, GPIO_PIN_0}, {GPIOE, GPIO_PIN_3}}, /* M4 CN3 B */
 };
 
+#if !AUTO_FOUR_AXIS_TEST && !SERVO_TEST_MODE
 /* 上电和查询时都报告固件中的映射，方便控制台识别旧固件。 */
 static const char pin_map[] = "AXISMAP CN1=SWAP_CHANNELS CN3=SWAP_CHANNELS TEST=RUN4\r\n";
+#endif
 
 static void write_pin(Pin p, bool high)
 {
@@ -74,6 +108,42 @@ static void steps_low(void)
     for (unsigned i = 0; i < AXES; ++i) write_pin(pins[i].step, false);
 }
 
+#if AUTO_FOUR_AXIS_TEST
+/* 自动四轴测试：先 200 步正转，再 200 步反转，循环往复；PA6 始终保持低电平。 */
+static void auto_dirs(int8_t dir)
+{
+    for (unsigned i = 0; i < AXES; ++i)
+        write_pin(pins[i].dir, dir * axis_sign(i) > 0);
+}
+
+static void auto_steps(unsigned count)
+{
+    for (unsigned n = 0; n < count; ++n) {
+        for (unsigned i = 0; i < AXES; ++i) write_pin(pins[i].step, true);
+        HAL_Delay(CYCLE_HALF_MS);
+        for (unsigned i = 0; i < AXES; ++i) write_pin(pins[i].step, false);
+        HAL_Delay(CYCLE_HALF_MS);
+    }
+}
+
+static void auto_cycle_init(void)
+{
+    for (unsigned i = 0; i < AXES; ++i) write_pin(pins[i].en, true);
+    auto_dirs(1);
+    HAL_Delay(ARM_SETTLE_MS);
+}
+
+static void auto_cycle_once(void)
+{
+    auto_dirs(1);
+    auto_steps(CYCLE_STEPS);
+    auto_dirs(-1);
+    HAL_Delay(CYCLE_HALF_MS);
+    auto_steps(CYCLE_STEPS);
+    auto_dirs(1);
+    HAL_Delay(CYCLE_HALF_MS);
+}
+#else
 /* H1 的 PA6 复用为 TIM3_CH1。PWM 由硬件维持，不阻塞 STEP 或串口。 */
 static void servo_set(uint16_t us)
 {
@@ -106,7 +176,9 @@ static void servo_set(uint16_t us)
     }
     previous = us;
 }
+#endif
 
+#if !AUTO_FOUR_AXIS_TEST && !SERVO_TEST_MODE
 /* 只在边沿或状态改变时写引脚。切换选择不释放先前已使能的轴。 */
 static void sync_outputs(AxisEvent event)
 {
@@ -182,6 +254,7 @@ static void axis_poll(void)
     sync_outputs(event);
     report(event);
 }
+#endif
 /* USER CODE END 0 */
 
 int main(void)
@@ -204,14 +277,28 @@ int main(void)
   MX_USART1_UART_Init();
   /* USER CODE BEGIN 2 */
   MODIFY_REG(GPIOA->PUPDR, GPIO_PUPDR_PUPD10, GPIO_PUPDR_PUPD10_0);
+#if SERVO_TEST_MODE
+  servo_set(SERVO_RESET_US);          /* 先复位/张开 */
+  HAL_Delay(SERVO_RESET_HOLD_MS);
+  servo_set(SERVO_TEST_US);           /* 再转到夹紧候选值并保持 */
+#elif AUTO_FOUR_AXIS_TEST
+  auto_cycle_init();
+#else
   report(AX_STATUS);
+#endif
   /* USER CODE END 2 */
   /* USER CODE BEGIN WHILE */
   while (1)
   {
     /* USER CODE END WHILE */
     /* USER CODE BEGIN 3 */
+#if SERVO_TEST_MODE
+    /* 舵机 PWM 由 TIM3 硬件保持，四轴保持禁用。 */
+#elif AUTO_FOUR_AXIS_TEST
+    auto_cycle_once();
+#else
     axis_poll();
+#endif
   }
   /* USER CODE END 3 */
 }
