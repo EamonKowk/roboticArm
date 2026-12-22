@@ -1,5 +1,5 @@
 ﻿通道,扩展板,驱动插座,STEP,DIR,EN,实际关节,按右键的方向,观察视角,试探脉冲数,反向后是否对齐,细分数,传动比,备注
-M1,CN1,Motor A,PC6,PC7,PD6,,,,,,,,
-M2,CN1,Motor B,PC8,PC9,PD7,,,,,,,,
-M3,CN3,Motor A,PF6,PC0,PE3,,,,,,,,
-M4,CN3,Motor B,PF7,PC1,PE2,,,,,,,,
+M1,CN1,Motor A,PC8,PC9,PD7,,,,,,,,
+M2,CN1,Motor B,PC6,PC7,PD6,,,,,,,,
+M3,CN3,Motor A,PF7,PC1,PE2,,,,,,,,
+M4,CN3,Motor B,PF6,PC0,PE3,,,,,,,,

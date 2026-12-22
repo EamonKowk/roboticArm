@@ -16,7 +16,9 @@ static void MX_GPIO_Init(void);
 static void MX_USART1_UART_Init(void);
 
 /* USER CODE BEGIN 0 */
-/* 把沿用的四轴管脚写成显式表。D36A 的 EN 高有效，STEP 计上升沿。 */
+/* 第 7 版扩展板的两个简牛座已反焊。按 PCB 固定焊盘编号，
+ * 3、5、7 对应 ST1、DIR1、EN1，4、6、8 对应 ST2、DIR2、EN2。
+ * D36A 的 EN 高有效，STEP 计上升沿。 */
 typedef struct {
     GPIO_TypeDef *port;
     uint16_t pin;
@@ -27,11 +29,14 @@ typedef struct {
 } Channel;
 
 static const Channel pins[AXES] = {
-    {{GPIOC, GPIO_PIN_6}, {GPIOC, GPIO_PIN_7}, {GPIOD, GPIO_PIN_6}}, /* M1 CN1 A */
-    {{GPIOC, GPIO_PIN_8}, {GPIOC, GPIO_PIN_9}, {GPIOD, GPIO_PIN_7}}, /* M2 CN1 B */
-    {{GPIOF, GPIO_PIN_6}, {GPIOC, GPIO_PIN_0}, {GPIOE, GPIO_PIN_3}}, /* M3 CN3 A */
-    {{GPIOF, GPIO_PIN_7}, {GPIOC, GPIO_PIN_1}, {GPIOE, GPIO_PIN_2}}, /* M4 CN3 B */
+    {{GPIOC, GPIO_PIN_8}, {GPIOC, GPIO_PIN_9}, {GPIOD, GPIO_PIN_7}}, /* M1 CN1 A */
+    {{GPIOC, GPIO_PIN_6}, {GPIOC, GPIO_PIN_7}, {GPIOD, GPIO_PIN_6}}, /* M2 CN1 B */
+    {{GPIOF, GPIO_PIN_7}, {GPIOC, GPIO_PIN_1}, {GPIOE, GPIO_PIN_2}}, /* M3 CN3 A */
+    {{GPIOF, GPIO_PIN_6}, {GPIOC, GPIO_PIN_0}, {GPIOE, GPIO_PIN_3}}, /* M4 CN3 B */
 };
+
+/* 上电和查询时都报告固件中的映射，方便控制台识别旧固件。 */
+static const char pin_map[] = "AXISMAP CN1=SWAP_CHANNELS CN3=SWAP_CHANNELS\r\n";
 
 static void write_pin(Pin p, bool high)
 {
@@ -93,6 +98,9 @@ static void report(AxisEvent event)
         [AX_INVALID] = "INVALID", [AX_FAULT] = "FAULT"
     };
     if (event == AX_NONE) return;
+    if (event == AX_STATUS &&
+        HAL_UART_Transmit(&huart1, (uint8_t *)pin_map, sizeof pin_map - 1U, 25u) != HAL_OK)
+        Error_Handler();
     char msg[104];
     unsigned en = axis.enabled;
     int n = snprintf(msg, sizeof msg,

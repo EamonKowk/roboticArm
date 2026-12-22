@@ -56,6 +56,8 @@ $serial.RtsEnable = $false
 $serial.NewLine = "`n"
 $serial.WriteTimeout = 200
 $held = @{}
+$expectedMap = 'AXISMAP CN1=SWAP_CHANNELS CN3=SWAP_CHANNELS'
+$mapSeen = $false
 $linked = $ready = $manualStop = $canRelease = $false
 $confirmUntil = $moveAfter = 0
 $buffer = ''
@@ -71,8 +73,20 @@ try {
         while (($end = $buffer.IndexOf("`n")) -ge 0) {
             $line = $buffer.Substring(0,$end).TrimEnd("`r")
             $buffer = $buffer.Substring($end + 1)
+            if ($line.StartsWith('AXISMAP ')) {
+                Write-Host $line
+                if ($line -cne $expectedMap) {
+                    throw '固件引脚与反焊后的扩展板不匹配。请保持驱动断电，核对 main 版本。'
+                }
+                $mapSeen = $true
+                continue
+            }
             if ($line -cnotmatch '^AXIS1 ([A-Z_]+) sel=([0-4]) arm=([01]) en=([01]{4}) pos=[+-]?\d+(,[+-]?\d+){3} left=(\d+)$') { continue }
             $eventName = $Matches[1]
+            if ($eventName -eq 'STATUS') {
+                if (!$mapSeen) { throw '未收到反焊版 AXISMAP。请保持驱动断电，重新构建并烧录 main。' }
+                $mapSeen = $false
+            }
             if (!$linked -and $eventName -ne 'STATUS') { continue }
             $sel = [int]$Matches[2]
             $armed = [int]$Matches[3]
