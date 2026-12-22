@@ -28,6 +28,7 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 )
 
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
+    Core/Src/axis_id.c
 )
 
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
