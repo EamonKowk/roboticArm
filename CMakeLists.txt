@@ -42,3 +42,6 @@ list(REMOVE_ITEM CMAKE_C_IMPLICIT_LINK_LIBRARIES ob)
 target_link_libraries(${CMAKE_PROJECT_NAME}
     stm32cubemx
 )
+
+# 单独构建夹爪标定固件，默认构建仍为原四轴程序。
+add_subdirectory(calibration EXCLUDE_FROM_ALL)
