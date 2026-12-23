@@ -2,7 +2,7 @@
 
 使用 `roboticArm` 目标，入口在 `Core/Src/main.c`。
 
-> **当前默认 `SERVO_TEST_MODE=1`：上电/复位后四个步进轴保持禁用（四路 EN 低）。PA6 先等待 2 秒（无 PWM），再输出 `SERVO_RESET_US`（1500 µs 复位/张开，保持 3 秒），然后以 `SERVO_RAMP_STEP_US`/`SERVO_RAMP_STEP_MS` 平滑过渡到 `SERVO_TEST_US`（当前夹紧候选 1000 µs）并保持。启动时 USART1 打印 `SERVO BOOT ...`，随后打印 `SERVO RESET`、`SERVO RAMP`、`SERVO DONE`。实测减小脉宽为夹紧方向；允许范围 1000–1700 µs。舵机从 P1 独立供电并共地；改值后需要重新编译烧录。**
+> **当前默认 `SERVO_TEST_MODE=1`：上电/复位后四个步进轴保持禁用（四路 EN 低）。PA6 反复循环：`SERVO_RESET_US`（1500 µs 复位/张开）保持 `SERVO_RESET_HOLD_MS` → 以 `SERVO_RAMP_STEP_US`/`SERVO_RAMP_STEP_MS` 平滑转到 `SERVO_TEST_US`（当前夹紧候选 1000 µs）→ 保持 `SERVO_CLAMP_HOLD_MS` → 平滑回到复位位置。启动时 USART1 打印 `SERVO CYCLE ...`，运行中重复打印 `SERVO RAMP`、`SERVO CLAMP`、`SERVO RESET`。实测减小脉宽为夹紧方向；允许范围 1000–1700 µs。舵机从 P1 独立供电并共地；改值后需要重新编译烧录。**
 >
 > 其他模式保留：`AUTO_FOUR_AXIS_TEST=1` 且 `SERVO_TEST_MODE=0` 是四轴自动往返；两个都置 0 是原来的手动控制台。下文从「准备和烧录」开始的控制台步骤仅在手动模式下适用。
 
@@ -25,12 +25,12 @@
 
 H1 信号脚接 PA6（TIM3_CH1），舵机从扩展板 P1 单独供电，控制信号共地。检查 H1 的信号、正极、地及舵机供电规格。不要从调试器或主控 3.3 V 脚给舵机供电。
 
-## 舵机固定脉宽测试模式（当前默认）
+## 舵机反复夹紧/复位测试模式（当前默认）
 
-- `SERVO_TEST_MODE=1` 时，上电只初始化四路 EN/STEP/DIR 为低电平，不会给步进电机发脉冲；随后先等待 `SERVO_BOOT_DELAY_MS`（2 s，PA6 无 PWM），再 `servo_set(SERVO_RESET_US)`，保持 `SERVO_RESET_HOLD_MS`（3 s），然后用 `servo_ramp()` 平滑过渡到 `SERVO_TEST_US` 并保持，PA6 输出 50 Hz PWM。
+- `SERVO_TEST_MODE=1` 时，上电只初始化四路 EN/STEP/DIR 为低电平，不会给步进电机发脉冲；随后 PA6 先输出 `SERVO_RESET_US` 并保持 `SERVO_RESET_HOLD_MS`，再用 `servo_ramp()` 平滑转到 `SERVO_TEST_US`，保持 `SERVO_CLAMP_HOLD_MS` 后再平滑回到复位值，循环往复，PA6 输出 50 Hz PWM。
 - `SERVO_RESET_US` 固定为 1500 µs，作为复位/张开位置；`SERVO_TEST_US` 当前 1000 µs，是夹紧候选值。减小脉宽为夹紧方向，试验窗口为 1000–1700 µs。
-- 当前顺序是等待 P1 稳定 → 复位/张开 → 平滑过渡 → 夹紧候选：`SERVO_BOOT_DELAY_MS=2000`、`SERVO_RESET_US=1500`、`SERVO_RESET_HOLD_MS=3000`、`SERVO_RAMP_STEP_US=5`、`SERVO_RAMP_STEP_MS=20`、`SERVO_TEST_US=1000`（1500→1000 约 2 秒）。找到夹紧值后再把这两个脉宽用于正式动作。
-- 上电/复位后 USART1 会输出 `SERVO BOOT wait=... reset=... hold=... ramp=... test=...`，随后在阶段切换时输出 `SERVO RESET`、`SERVO RAMP`、`SERVO DONE`（115200 8N1，板载 CH340）。如果单片机在舵机动作时被拉低重启，会重复看到 `SERVO BOOT`。
+- 当前循环参数：`SERVO_RESET_US=1500`、`SERVO_TEST_US=1000`、`SERVO_RESET_HOLD_MS=1000`、`SERVO_CLAMP_HOLD_MS=1000`、`SERVO_RAMP_STEP_US=5`、`SERVO_RAMP_STEP_MS=20`（单程约 2 秒）。找到夹紧值后再把这两个脉宽用于正式动作。
+- 上电/复位后 USART1 会输出 `SERVO CYCLE reset=... test=... hold=... ramp=...`，运行中每程重复输出 `SERVO RAMP`、`SERVO CLAMP`、`SERVO RESET`（115200 8N1，板载 CH340）。如果单片机在舵机动作时被拉低重启，会重新看到 `SERVO CYCLE`。
 - 舵机必须由扩展板 P1 独立供电并和主控共地；不要从调试器或主控 3.3 V 供电。H1 信号线接 PA6。
 - 夹爪卡住、顶到限位或发出堵转声时立即切断舵机电源；不要长时间停在机械端点。
 - 不要同时把 `AUTO_FOUR_AXIS_TEST` 和 `SERVO_TEST_MODE` 设为 1，编译会报错。

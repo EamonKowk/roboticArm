@@ -2,6 +2,7 @@
 /* USER CODE BEGIN Includes */
 #include "axis_id.h"
 #include <stdio.h>
+#include <string.h>
 /* USER CODE END Includes */
 
 UART_HandleTypeDef huart1;
@@ -23,19 +24,32 @@ UART_HandleTypeDef huart1;
 #ifndef SERVO_RESET_US
 #define SERVO_RESET_US 1500u
 #endif
-/* 固定舵机测试脉宽，范围 1300..1700 us；当前夹紧候选值。 */
+/* 固定舵机测试脉宽，范围 1000..1700 us；当前夹紧候选值。 */
 #ifndef SERVO_TEST_US
-#define SERVO_TEST_US 1520openocd -f "C:/Users/huawei/Desktop/roboticArm/roboticArm/mini-hsdap.cfg" -c "program C:/Users/huawei/Documents/deepseek-harness/default-workspace/axis_review_build/fw/roboticArm.elf verify reset exit"u
+#define SERVO_TEST_US 1000u
 #endif
-/* 上电后先在复位/张开位置停留的时间，再转到夹紧候选值。 */
+/* 循环中在复位/张开和夹紧位置各保持多久。 */
 #ifndef SERVO_RESET_HOLD_MS
 #define SERVO_RESET_HOLD_MS 1000u
+#endif
+#ifndef SERVO_CLAMP_HOLD_MS
+#define SERVO_CLAMP_HOLD_MS 1000u
+#endif
+/* 复位值与夹紧值之间平滑过渡的步长和间隔。 */
+#ifndef SERVO_RAMP_STEP_US
+#define SERVO_RAMP_STEP_US 5u
+#endif
+#ifndef SERVO_RAMP_STEP_MS
+#define SERVO_RAMP_STEP_MS 20u
+#endif
+#if SERVO_RAMP_STEP_US == 0u
+#error "SERVO_RAMP_STEP_US must be > 0"
 #endif
 #if AUTO_FOUR_AXIS_TEST && SERVO_TEST_MODE
 #error "AUTO_FOUR_AXIS_TEST and SERVO_TEST_MODE cannot both be 1"
 #endif
-#if SERVO_TEST_US < 1300u || SERVO_TEST_US > 1700u
-#error "SERVO_TEST_US must be within 1300..1700 us"
+#if SERVO_TEST_US < 1000u || SERVO_TEST_US > 1700u
+#error "SERVO_TEST_US must be within 1000..1700 us"
 #endif
 #if !AUTO_FOUR_AXIS_TEST && !SERVO_TEST_MODE
 static AxisState axis;
@@ -176,6 +190,34 @@ static void servo_set(uint16_t us)
     }
     previous = us;
 }
+
+#if SERVO_TEST_MODE
+static void servo_log(const char *text)
+{
+    size_t n = strlen(text);
+    if (n)
+        (void)HAL_UART_Transmit(&huart1, (uint8_t *)text, (uint16_t)n, 25u);
+}
+
+static void servo_ramp(uint16_t from, uint16_t to)
+{
+    int32_t us = (int32_t)from;
+    const int32_t target = (int32_t)to;
+    const int32_t step = (int32_t)SERVO_RAMP_STEP_US;
+
+    while (us != target) {
+        if (us < target) {
+            us += step;
+            if (us > target) us = target;
+        } else {
+            us -= step;
+            if (us < target) us = target;
+        }
+        servo_set((uint16_t)us);
+        HAL_Delay(SERVO_RAMP_STEP_MS);
+    }
+}
+#endif
 #endif
 
 #if !AUTO_FOUR_AXIS_TEST && !SERVO_TEST_MODE
@@ -278,9 +320,19 @@ int main(void)
   /* USER CODE BEGIN 2 */
   MODIFY_REG(GPIOA->PUPDR, GPIO_PUPDR_PUPD10, GPIO_PUPDR_PUPD10_0);
 #if SERVO_TEST_MODE
-  servo_set(SERVO_RESET_US);          /* 先复位/张开 */
+  {
+    char msg[128];
+    int n = snprintf(msg, sizeof msg,
+        "SERVO CYCLE reset=%u us test=%u us hold=%u/%u ms ramp=%u us/%u ms\r\n",
+        (unsigned)SERVO_RESET_US, (unsigned)SERVO_TEST_US,
+        (unsigned)SERVO_RESET_HOLD_MS, (unsigned)SERVO_CLAMP_HOLD_MS,
+        (unsigned)SERVO_RAMP_STEP_US, (unsigned)SERVO_RAMP_STEP_MS);
+    if (n > 0 && (unsigned)n < sizeof msg)
+        (void)HAL_UART_Transmit(&huart1, (uint8_t *)msg, (uint16_t)n, 25u);
+  }
+  servo_set(SERVO_RESET_US);
+  servo_log("SERVO RESET\r\n");
   HAL_Delay(SERVO_RESET_HOLD_MS);
-  servo_set(SERVO_TEST_US);           /* 再转到夹紧候选值并保持 */
 #elif AUTO_FOUR_AXIS_TEST
   auto_cycle_init();
 #else
@@ -293,7 +345,15 @@ int main(void)
     /* USER CODE END WHILE */
     /* USER CODE BEGIN 3 */
 #if SERVO_TEST_MODE
-    /* 舵机 PWM 由 TIM3 硬件保持，四轴保持禁用。 */
+    /* 反复：复位/张开 → 平滑夹紧 → 保持 → 平滑复位 → 保持。 */
+    servo_log("SERVO RAMP\r\n");
+    servo_ramp(SERVO_RESET_US, SERVO_TEST_US);
+    servo_log("SERVO CLAMP\r\n");
+    HAL_Delay(SERVO_CLAMP_HOLD_MS);
+    servo_log("SERVO RAMP\r\n");
+    servo_ramp(SERVO_TEST_US, SERVO_RESET_US);
+    servo_log("SERVO RESET\r\n");
+    HAL_Delay(SERVO_RESET_HOLD_MS);
 #elif AUTO_FOUR_AXIS_TEST
     auto_cycle_once();
 #else
