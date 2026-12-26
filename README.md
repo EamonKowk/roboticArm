@@ -1,106 +1,54 @@
-# Hunters 机械臂
+# Hunters 机械臂电控
 
-基于 STM32F407ZGT6 的四轴步进电机与夹爪舵机测试工程。当前 `main` 支持逐轴点动和手动启动的四轴往返测试，尚未实现自动回零。入口为 [Core/Src/main.c](Core/Src/main.c)，电脑端控制台为 [axis_console.ps1](axis_console.ps1)。
+郭奕铭负责选型采购、扩展板设计与焊接、电控测试，与蒋智宇共享仓库。`main` 支持逐轴点动、四轴与夹爪联测，尚未接入 K230 视觉数据。
 
-[项目硬件](#项目硬件) · [接线对照](#接线对照) · [准备和烧录](#准备和烧录) · [HC-05 蓝牙烧录](#hc-05-蓝牙烧录) · [四轴联测](#四轴与夹爪连续往返) · [单轴点动](#单轴点动与方向识别)
+[主程序](Core/Src/main.c) · [串口控制台](axis_console.ps1) · [接线](#接线) · [蓝牙烧录](#蓝牙烧录) · [分支调试](#分支调试)
 
-**上电前先支稳机械臂。** 断电后关节可能下落。请先固定底座，用支架托住大臂和前臂，断开步进驱动及舵机供电，再接线或下载程序。
+## 硬件
 
-## 项目硬件
+| 模块 | 型号与数量 |
+| --- | --- |
+| 主控与调试 | M144Z-M4 核心板（STM32F407ZGT6）、MiniDAP、板载 CH340 各 1 |
+| 关节与夹爪 | MS42CG 步进电机 ×4、双路 D36AX1 驱动板（带风扇）×2、众灵科技 ZP10S 舵机 ×1 |
+| 供电与通信 | HJ-DC12 电源模块、HC-05 蓝牙串口模块、立创庐山派 K230 与摄像头各 1 套 |
+| 第二版 PCB | 自制扩展板、Type-C 母座、排母与排针、2×5 简牛座 ×2、5.1 kΩ 电阻 ×2、100 nF 电容 ×4 |
+| 线材与结构 | 10 芯 IDC 排线 ×2、电机线、USB 线、底座、转台、3D 打印臂段、齿轮连杆夹爪及紧固件 |
 
-| 部件 | 型号或规格 | 数量 | 在项目中的用途 |
-| --- | --- | --- | --- |
-| 主控核心板 | M144Z-M4，STM32F407ZGT6 | 1 块 | 控制四路步进、夹爪 PWM 和串口 |
-| 自制扩展板 | 扩展板 7，CN1、CN3 已旋转 180° 重焊 | 1 块 | 核心板排母、驱动排线、蓝牙与舵机接口 |
-| 步进电机 | MS42CG | 4 台 | 四个关节 |
-| 双路步进驱动板 | D36AX1（D36A 系列，带风扇） | 2 块 | 每块控制两台电机，使用 STEP、DIR、EN |
-| 夹爪舵机 | 众灵科技 ZP10S | 1 台 | 通过 H1 接收 PA6 的 PWM 信号 |
-| 电源模块 | HJ-DC12 | 1 套 | 给系统各支路供电，接线前核实输出电压和电流能力 |
-| 蓝牙串口模块 | HC-05 | 1 块 | 连接 USART3，支持配置为串口下载链路 |
-| 视觉开发板 | 立创庐山派 K230 及摄像头 | 1 套 | 视觉识别端，四轴测试无需接入 |
-| 下载与调试 | MiniDAP（CMSIS-DAP）、板载 CH340 | 各 1 | 分别用于 SWD 烧录和 USB 串口控制 |
-| 线材与板上器件 | 2 根 2×5 IDC 排线、USB 数据线与供电线、排母、Type-C 母座、配置电阻和 100 nF 去耦电容 | 1 套 | 信号连接、供电与去耦 |
-| 机械件 | 底座、转台、3D 打印臂段、齿轮连杆夹爪及紧固件 | 1 套 | 支撑和传动 |
+## 接线
 
-主控通过自身 USB 接口单路供电，舵机从扩展板 P1 单独取电，信号共地。不要把两路 USB 的 5 V 正极接在一起。驱动板由各自的 VIN 端接入合规的动力电源，排线不向核心板回供 5 V。
+**先用支架托稳机械臂。断电改线，烧录时断开驱动和舵机电源。** 以下为第二版实物（扩展板 7），CN1、CN3 已旋转 180° 重焊。表中数字为焊盘号，方焊盘是 1 脚。
 
-### 下载与控制接口
+| 通道 | 排线 → 驱动 | STEP 脉冲 | DIR 方向 | EN 使能 |
+| --- | --- | --- | --- | --- |
+| M1 | CN1 → A | 3 · PC8 | 5 · PC9 | 7 · PD7 |
+| M2 | CN1 → B | 4 · PC6 | 6 · PC7 | 8 · PD6 |
+| M3 | CN3 → A | 3 · PF7 | 5 · PC1 | 7 · PE2 |
+| M4 | CN3 → B | 4 · PF6 | 6 · PC0 | 8 · PE3 |
 
-| 用途 | 电脑侧 | STM32 侧 | 参数 |
-| --- | --- | --- | --- |
-| 日常烧录、调试 | MiniDAP + OpenOCD | SWDIO、SWCLK、GND | SWD |
-| 运行控制台 | 板载 CH340 的 COM 端口 | USART1，PA9 为 TX，PA10 为 RX | 115200，8N1 |
-| 蓝牙烧录 | HC-05 配对生成的传出 COM 端口 | USART3，PB10 为 TX，PB11 为 RX | 9600，8E1，系统引导模式 |
+两座 1、2 接 GND，9、10 各自悬空（驱动侧 5V、ADC）。VIN+/− 接动力电源，A+/A−、B+/B− 各接一组电机线圈。
 
-**适用硬件**　扩展板 7 的 CN1 和 CN3 均已在元件面旋转 180°，并已断电核对下表。当前 `main` 直接使用复测后的固定映射。旧版 `test/stepper-d36a` 和四轴提交 `2819837` 会在上电后自动往复。前一版反焊固件只支持点动，没有 `TEST=RUN4` 标识。固件和控制台应从同一版 `main` 构建和运行。
+| 接口 | 接法 |
+| --- | --- |
+| HJ-DC12 | USB 1 → 核心板，USB 2 → P1。两路共地，板上 5 V 分开走线。电脑经 USB_UART 供电时断开 USB 1 |
+| P1 供电 | Type-C 的 VBUS 接舵机 5 V，GND 和外壳接地，CC1、CC2 各经 5.1 kΩ 接地 |
+| H1 舵机 | 1 信号 → PA6（TIM3_CH1），2 → 舵机 5 V，3 → GND |
+| U2 蓝牙 | 2 RXD ← PB10，3 TXD → PB11，4 GND，5 接核心板 5 V（带稳压底板），1、6 悬空 |
+| MiniDAP / SWD | SWDIO → PA13，SWCLK → PA14，GND → GND，复位线接 NRST（可选） |
+| CH340 / USART1 | PA9（TX）→ CH340 RX，PA10（RX）← CH340 TX。电脑接 USB_UART，115200 8N1 |
 
-## 接线对照
+<details>
+<summary>核心板排母 H2、H3 焊盘速查（未列脚不接）</summary>
 
-从扩展板 CN1、CN3 顺着排线找驱动板。面对风扇，红色拨码朝上，电机座在下，按板上 Motor A、Motor B 丝印辨认。A+、A−、B+、B− 是一台电机的两组线圈。
+- H2 的 1 接地，2、4 接 3.3 V，21/22 对应 PF6/PF7。
+- H3 的 1、3 接核心板 5 V，2、4 接地。11/12 对应 PE3/PE2，15/16 对应 PC0/PC1，28/29 对应 PB10/PB11，33 接 PA6，39/40 对应 PC9/PC8，47/48 对应 PD7/PD6，49/50 对应 PC7/PC6。
 
-| 通道 | 排线 | 驱动板插座 | STEP | DIR | EN |
-| --- | --- | --- | --- | --- | --- |
-| M1 | CN1 | Motor A | PC8 | PC9 | PD7 |
-| M2 | CN1 | Motor B | PC6 | PC7 | PD6 |
-| M3 | CN3 | Motor A | PF7 | PC1 | PE2 |
-| M4 | CN3 | Motor B | PF6 | PC0 | PE3 |
+</details>
 
-编号以 PCB 方焊盘为 1 脚。两座 1、2 脚均接 GND，3～8 脚依次为 ST1、ST2、DIR1、DIR2、EN1、EN2。驱动板的 5V 和 ADC 分别落在扩展板 9、10 两个独立空焊盘上，确认没有互相短接或对地短路。更换排线、改焊或更换扩展板后要重新断电核对。
+## 蓝牙烧录
 
-H1 信号脚接 PA6（TIM3_CH1），舵机从扩展板 P1 单独供电，控制信号共地。检查 H1 的信号、正极、地及舵机供电规格。不要从调试器或主控 3.3 V 脚给舵机供电。
+日常用 MiniDAP。HC-05 通过 USART3 连接 [STM32 系统引导程序](https://www.st.com/resource/en/application_note/an2606-introduction-to-system-memory-boot-mode-stmicroelectronics.pdf#page=170)，无需应用代码。
 
-## 准备和烧录
-
-1. 固定底座，夹爪空载。用可靠的支架或吊带托住大臂、前臂，给试探方向留少量余量，避免硬顶。让人在机械臂下落和扫动范围以外操作，确保随时能切断驱动电源。不要用手托住关节试机。
-2. 断开所有电源，确认放电后拔下两根灰色排线、H1 舵机和 P1 舵机电源。检查电机插头、动力电压、限流档位与电机额定值。不带电插拔或改变拨码。
-3. 在工程根目录打开 PowerShell。先查看工作区，保留本地修改。切换到 `main` 并快进更新，确认分支后重新编译。若切换、更新或编译失败就停下，避免误刷旧 ELF。也可以在 CLion 中重新加载 CMake 并重新构建 Debug 下的 `roboticArm`。
-
-~~~powershell
-git status --short --branch
-git switch main
-git pull --ff-only origin main
-git branch --show-current
-cmake --preset Debug
-cmake --build --preset Debug --target roboticArm --clean-first
-~~~
-
-4. 只给主控和 MiniDAP 供电。保持驱动动力电源断开，使用已验证的 SWD 接法，烧录后确认校验成功。
-
-~~~powershell
-openocd -f .\mini-hsdap.cfg -c "program build/Debug/roboticArm.elf verify reset exit"
-~~~
-
-5. 核心板用 USB_UART 数据线连接电脑并单路供电。确认 CH340 对应的 COM 号，退出占用串口的软件。保持动力电源断开，启动控制台。用 Windows PowerShell 5.1 或 pwsh 的交互窗口。
-
-~~~powershell
-.\axis_console.ps1
-~~~
-
-复位后只用主控查询。控制台会先核对固件映射，初次上电应看到以下两行。映射来自固件配置，不能检测实际接线。若缺少任一行或状态不同，先不要开驱动电源。
-
-~~~text
-AXISMAP CN1=SWAP_CHANNELS CN3=SWAP_CHANNELS TEST=RUN4
-AXIS1 STATUS sel=0 arm=0 en=0000 pos=0,0,0,0 left=0
-~~~
-
-6. 退出控制台，断开全部电源并确认放电。首次验证建议按下文逐轴点动，只接 CN1 和第一块驱动板，CN3、第二块动力电源及舵机保持断开。正式联动时，在全部断电后接好 CN1、CN3 和 H1，确认共地。先启动主控，重新运行控制台并核对上面两行，再给两块驱动及舵机供电。若出现意外运动、卡滞、发热或异味，保持支架承重并立即切断执行器供电。测试中不要复位、打断点、拔主控 USB 或重新下载。
-
-## HC-05 蓝牙烧录
-
-这是 MiniDAP 的备选下载方式。利用 STM32F407 的系统存储器引导程序接收固件，无需在 `main.c` 里另写蓝牙下载程序。烧录前完成上节第 1～3 步的断电检查和编译，**全程断开步进驱动与舵机电源**。以下命令沿用项目的 9600 波特率配置，实际端口和模块固件需要现场确认。
-
-### 1. 接线与配置
-
-| HC-05 | 核心板 | 说明 |
-| --- | --- | --- |
-| TXD | PB11（USART3_RX） | 模块发送，主控接收 |
-| RXD | PB10（USART3_TX） | 主控发送，模块接收 |
-| GND | GND | 共地 |
-| VCC | 核心板对应的电源引脚 | 按所用底板的输入规格供电，串口使用 3.3 V 电平 |
-
-若模块已配置为从机、透传串口为 **9600、8 位数据、偶校验、1 位停止位（8E1）**，可跳过 AT 配置。
-
-首次配置时，将模块与 STM32 串口断开，用 3.3 V 逻辑电平的 USB 转串口工具交叉连接收发脚并共地。对支持完整 AT 模式的 HC-05，在上电前拉高 KEY，使用 **38400、8N1、CR+LF** 逐行发送以下命令。不同底板的按键和固件可能有差异。
+1. 首次配置时，断开主控，用 3.3 V 逻辑电平的 USB 转串口交叉接 TX/RX 并共地。KEY 拉高后上电，以 **38400 8N1、CR+LF** 逐行发送。
 
 ~~~text
 AT
@@ -109,103 +57,33 @@ AT+UART=9600,0,2
 AT+UART?
 ~~~
 
-确认返回 `+UART:9600,0,2` 或含相同参数的应答。断电，退出 AT 模式，移除转串口工具，再按表接回核心板。若命令不支持或参数未保存，先核对模块文档，或改用 SWD 烧录。
-
-### 2. 进入系统引导模式
-
-1. 断电设置 **BOOT0 为高电平（3.3 V），BOOT1（PB2）为低电平**。只给核心板和蓝牙模块供电。让其他引导接口保持空闲。
-2. 在 Windows 配对 HC-05，找到蓝牙串口服务分配的**传出 COM 端口**。关闭占用该端口的串口助手。以下 `COM5` 仅为示例，不能用 CH340 的端口代替。
-3. 在项目根目录打开 PowerShell，确认已安装 STM32CubeProgrammer。先执行连接测试，读取芯片信息。
+2. 确认返回 `9600,0,2`，断电退出 AT 模式，接回 U2。设 **BOOT0=1、BOOT1（PB2）=0**，上电复位。Windows 配对后选蓝牙**传出**串口。
+3. 将 STM32CubeProgrammer CLI 加入 PATH，在工程根目录用 PowerShell 编译 `main` 并烧录。替换 `COM5`，任一步失败即停止。
 
 ~~~powershell
-$port = 'COM5'   # 改成实际的蓝牙传出端口
-$elf = '.\build\Debug\roboticArm.elf'
-$cli = (Get-Command STM32_Programmer_CLI.exe -ErrorAction SilentlyContinue).Source
-if (-not $cli) {
-    $cli = Get-ChildItem -Path 'C:\Program Files\STMicroelectronics', 'D:\Program Files\ST' -Recurse -Filter STM32_Programmer_CLI.exe -ErrorAction SilentlyContinue |
-        Select-Object -First 1 -ExpandProperty FullName
-}
-if (-not $cli) { throw '未找到 STM32CubeProgrammer，请将其 bin 目录加入 PATH。' }
-if (-not (Test-Path -LiteralPath $elf -PathType Leaf)) { throw '请先编译 Debug 目标 roboticArm。' }
-
-& $cli -c "port=$port" br=9600 P=EVEN
-if ($LASTEXITCODE -ne 0) { throw '蓝牙连接失败，请检查端口、BOOT 引脚与 8E1 配置。' }
+cmake --preset Debug
+cmake --build --preset Debug --target roboticArm --clean-first
+STM32_Programmer_CLI.exe -c port=COM5 br=9600 P=EVEN -w ".\build\Debug\roboticArm.elf" -v
 ~~~
 
-### 3. 写入和校验
+校验成功后断电，将 **BOOT0 恢复为 0** 再上电。蓝牙烧录使用 USART3 **9600 8E1**，运行控制台使用 CH340。
 
-确认上一步识别出目标芯片后，保持 BOOT 配置不变，按一次核心板复位键，使芯片重新等待串口同步。然后在**同一个 PowerShell 窗口**执行以下命令。
+## 分支调试
 
-~~~powershell
-& $cli -c "port=$port" br=9600 P=EVEN -w $elf -v
-if ($LASTEXITCODE -ne 0) { throw '下载或校验失败，保持执行器断电。' }
-~~~
+每次切换分支后重新编译、烧录，脚本与固件用同一分支。自动动作版本仅限脱载台架。夹爪单测时断开步进驱动和排线。
 
-确认写入和校验均成功后，断电将 **BOOT0 恢复为低电平**，再给核心板上电。按上节第 5 步，用 CH340 和 `axis_console.ps1` 查询初始状态。若超时，检查蓝牙传出端口、串口奇偶校验、TX/RX、共地及 BOOT 设置。切换到 SWD 前也要先复原 BOOT0。
-
-参考资料：[ST AN2606 系统引导模式](https://www.st.com/resource/en/application_note/an2606-introduction-to-system-memory-boot-mode-stmicroelectronics.pdf) · [STM32CubeProgrammer 串口连接](https://dev.st.com/stm32cube-docs/prog/2.23.0/en/docs/markup/Uart_Connection_page.html) · [HC-05 模块说明](https://www.hc01.com/downloads/HC-05.pdf)
-
-## 四轴与夹爪连续往返
-
-**先核实每个关节的双向余量和夹爪行程。** 每程理论关节转角 = 200 × 电机整步角 ÷ 细分数 ÷ 减速比。以 1.8° 直驱为例，16 细分时是 22.5°，整步时是 360°。如果还不知道细分、减速比、机械限位或舵机行程，请先脱开负载和舵盘验证。单轴点动的 ±16 脉冲限制不适用于联动。没有自动避障、限位或防夹检测。
-
-1. 控制台应处于 `sel=0 arm=0`。若刚点动过，先按空格并等 `STOP`。检查支撑和整个运动范围，尤其是四轴同时转动时的组合姿态。
-2. 按 **T**，松开后 **5 秒内按 Y**。控制台收到 `PENDING` 后会自动发回首个心跳，固件确认后才使能并输出舵机信号。看到 `AXIS1 RUN sel=0 arm=1 en=1111` 表示联动开始。保持控制台在前台。无需选轴或按 A。
-3. 四路同时使能，约 100 ms 后开始发脉冲。首程 M1、M3 的 DIR 为高，M2、M4 为低。每轴发 200 个上升沿后一起换向，反程再发 200 个，持续循环。高低电平各约 5 ms，标称 100 Hz，单程约 2 秒。夹爪 50 Hz，按 1500 → 1300 → 1500 → 1700 µs 每秒切换一次。方向电平不代表具体关节的抬升或下降。
-4. **?** 可查 `pos`（含点动的累计净脉冲）和 `left`（本程剩余脉冲）。**空格或 X** 停止发步进脉冲并保持 EN 和当前舵机指令，**Esc** 请求同样的停步后退出。舵机仍可能走向最后一个目标。未复位时再次按 T、Y 续走剩余行程。换过姿态或丢步后须重新确认物理位置。
-5. 控制台每约 75 ms 发送心跳。联动时固件连续 300 ms 未收到心跳会停步，显示 `LINK_LOST`，不会自动恢复。若主控同时掉电则无法保持。软件停步有延迟，须准备独立断电措施并确保支架能承重。
-6. 结束时确认支架已承重，按空格等 `STOP`，15 秒内按 **R**，再在 5 秒内按 **Y**。看到 `FREE` 和 `en=0000` 后四轴取消使能且 PA6 停发 PWM。关闭执行器电源后再关主控。
-
-## 单轴点动与方向识别
-
-在底座、肩、肘、腕每个转动副两侧分别贴对齐的细标线。观察哪一对标线发生相对转动。肩关节转动时前臂也随之移动，重点看关节两侧的相对位置。可将手机固定在侧面录像，别把手伸进机构内。
-
-1. 按 **1**。显示 SELECT、sel=1。只选通道，尚未使能。
-2. 按 **A**，看到 ARMED、arm=1。首次使能可能出现小幅吸合，先观察并等半秒。若出现下坠、卡住或异常振动，停止测试。
-3. 点一次 **→**，等 DONE。第一次应显示 pos=1,0,0,0。观察哪道标线移动，记下方向。太小时先检查能否安全继续，间隔至少半秒单击同一方向，先累积至 4 个脉冲。切勿长按或在无响应时不断加大。
-4. 只在反方向有余量时，用相同次数的 **←** 退回，比较标线和 pos。计数回到 0 不保证实物回到原位置。按空格等 STOP。若有两个关节同时相对转动、异响、过热或标线无法复原，先停下检查。
-5. 按 **2** 重复测试。确认支架承重，停步后先关驱动动力，再关主控。全部断电并放电后换成只接 CN3，重复开机检查，依次测试 **3、4**。每次选轴都要重新按 A，之前使能的轴会继续保持。记录到 `axis_map.csv`。正向指按 → 后的实际动作，例如从上向下看顺时针、抬高、下压。遇到耦合运动如实记录。
-
-| 按键或状态 | 含义 |
+| 分支 | 用途与操作 |
 | --- | --- |
-| 1～4 | 选择通道并取消上一次点动授权。其他已使能轴保持通电 |
-| A | 仅使能当前通道并允许点动。不主动发 STEP，电机仍可能吸合 |
-| → / ← | 正 / 负一个脉冲。正方向为 DIR 高 |
-| ↑ / ↓ | 正 / 负指定角度，仅在已设置换算参数时开放 |
-| ? | 查询状态。en 的四位和 pos 的四项均按 M1～M4 排列 |
-| 空格或 X | 停止后续脉冲并取消选轴，保持已有 EN。软件停止存在通信延迟 |
-| Esc | 请求停步后退出，驱动继续通电。请勿放置无人看管 |
-| 空格，等 STOP，再按 R 和 Y | 先确认支架独立承重。STOP 后 15 秒内按 R，5 秒内按 Y，主动释放全部驱动。看到 FREE 和 en=0000 才算成功 |
-| WAIT / BUSY | 操作间隔太短或前一次未结束。没有排队 |
-| RANGE | 超出单轴点动净指令偏移 ±16 脉冲，本次未执行。这只是软件限制，无法防止机构提前碰撞 |
-| IDLE / LOCKED / FAULT | 15 秒未点动会取消授权。检查状态和接线后重新选轴并按 A。串口异常时先停止测试 |
+| [`main`](https://github.com/EamonKowk/roboticArm/tree/main) | 现板四轴与夹爪。`.\axis_console.ps1` 中选 1～4，按 A，用左右键点动。空格等 `STOP`，按 T 后 5 秒内按 Y。每轴每程 200 脉冲，夹爪同步开合 |
+| [`minidap-flash-test`](https://github.com/EamonKowk/roboticArm/tree/minidap-flash-test) | 用 MiniDAP 烧录，在调试器中观察 `flash_test_heartbeat` 每 500 ms 加 1 |
+| [`test/servo-pwm-pa6`](https://github.com/EamonKowk/roboticArm/tree/test/servo-pwm-pa6) | 空载看 PA6 自动输出 50 Hz PWM，脉宽每秒切换 1500 → 1300 → 1500 → 1700 µs |
+| [`test/stepper-d36a`](https://github.com/EamonKowk/roboticArm/tree/test/stepper-d36a) | 双电机台架。上电约 1 秒后自动依次测试 A、B、双机，每程 200 脉冲 |
+| [`test/gripper-calibration`](https://github.com/EamonKowk/roboticArm/tree/test/gripper-calibration) | 独立标定。**只烧录 `gripper_cal` 目标**，运行 `.\calibration\gripper_console.ps1`。默认目标会自动运行四轴 |
+| [`test/gripper`](https://github.com/EamonKowk/roboticArm/tree/test/gripper) | 夹爪单测。`.\gripper_console.ps1`，操作同标定版 |
+| [`test/axis-id`](https://github.com/EamonKowk/roboticArm/tree/test/axis-id) | 逐轴识别。运行 `.\axis_console.ps1`，选 1～4，按 A 后用 ←/→ 发单脉冲，`?` 查 `pos` |
+| [`maint`](https://github.com/EamonKowk/roboticArm/tree/maint) | 队友的夹爪测试。PA6 上电自动在 1500 与 1000 µs 间渐变，用 CH340 看 `RAMP`、`CLAMP` 日志 |
+| [`feature/actioncalculationjiang`](https://github.com/EamonKowk/roboticArm/tree/feature/actioncalculationjiang) | 队友的视觉帧与逆解原型。断开执行器，3.3 V 串口接 PD8（TX）、PD9（RX），收发交叉共地。9600 8N1 发 `#bad$` 查 `ERR:FRAME`。与 U2 引脚不同，未合入主程序 |
 
-结束时先独立支撑好全部关节，再释放驱动、关闭动力电源，最后关闭主控供电。电源切断或 MCU 复位会失去保持力。故障或失联时不要依赖键盘急停。单轴点动一次最多 8 脉冲，正常步频约 25 Hz。软件只知道发了多少个 STEP，无法检测驱动欠压、失步、碰撞或滑落。
+**夹爪标定**　两个 gripper 分支均按 A 启动，↑/↓ 微调 2 µs，←/→ 调 10 µs，O/G 标记张开和夹持，X 停 PWM。
 
-## 按角度点动
-
-红色拨码 1～3 为 MS1～MS3，4～6 为电流档。分别确认两块板的细分和各关节传动比。未确认前使用左右键即可。每圈脉冲数按关节计算。
-
-- 每关节一圈的脉冲数 = 360 / 电机整步角 × 细分数 × 电机转数与关节转数之比。
-- 仅示例，四轴都是 1.8°、16 细分、直连时，每圈 3200 个脉冲。单脉冲理论转角 0.1125°，四脉冲 0.45°。换算后程序显示理论转角，受机械回差和负载影响，实际位移可能不同。
-- 依 M1 到 M4 的顺序填入四个脉冲数，不明的轴填 0 禁止其角度点动。下例只有在上述条件全部成立时适用。
-
-~~~powershell
-.\axis_console.ps1 -PulsesPerRev 3200,3200,3200,3200 -Degrees 0.45
-~~~
-
-上下键的脉冲数按最接近的整数取整。若结果低于 1 或高于 8，脚本拒绝发送。不要专门转一整圈来试参数。
-
-## 下一阶段再设置复位姿态
-
-识别完成后先记录每个关节的物理标线、期望复位姿态、初始方向和限位。此版未接入编码器反馈或原点检测。每次复位计数自动清零，断电、手动挪动、释放使能或失步后均不能把计数当作真实坐标。要做可靠的断电后回零，需建立可重复的物理基准或接入适用的位置反馈。
-
-## 电脑端自测
-
-用电脑原生 GCC 运行，不连接开发板。
-
-~~~powershell
-New-Item -ItemType Directory -Force -Path build | Out-Null
-gcc -std=c11 -Wall -Wextra -Werror -pedantic -ICore/Inc Core/Src/axis_id.c tests/test_axis_id.c -o build/test_axis_id.exe
-.\build\test_axis_id.exe
-~~~
+**四轴测试**　旧双机版和 `test/axis-id` 的 A/B 顺序与现板相反。现板用 `main`，先核对行程。`?` 查询的 `pos` 只计脉冲，不能自动回零。空格或 X 停步后仍带电。支架承重后，按空格等 `STOP`，15 秒内按 R，再于 5 秒内按 Y，确认 `FREE`。
