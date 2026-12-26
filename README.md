@@ -1,6 +1,36 @@
-# Hunters 机械臂 · 四轴与夹爪联动测试（main）
+# Hunters 机械臂
 
-使用 `roboticArm` 目标，入口在 `Core/Src/main.c`。上电或复位后四路 EN 和 STEP 均为低，PA6 不发 PWM。用同版 `axis_console.ps1` 手动启动，**T 后按 Y** 让四轴和夹爪一起循环，**空格或 X** 停步并保持。保留单轴点动，未实现自动回零。
+基于 STM32F407ZGT6 的四轴步进电机与夹爪舵机测试工程。当前 `main` 支持逐轴点动和手动启动的四轴往返测试，尚未实现自动回零。入口为 [Core/Src/main.c](Core/Src/main.c)，电脑端控制台为 [axis_console.ps1](axis_console.ps1)。
+
+[项目硬件](#项目硬件) · [接线对照](#接线对照) · [准备和烧录](#准备和烧录) · [HC-05 蓝牙烧录](#hc-05-蓝牙烧录) · [四轴联测](#四轴与夹爪连续往返) · [单轴点动](#单轴点动与方向识别)
+
+**上电前先支稳机械臂。** 断电后关节可能下落。请先固定底座，用支架托住大臂和前臂，断开步进驱动及舵机供电，再接线或下载程序。
+
+## 项目硬件
+
+| 部件 | 型号或规格 | 数量 | 在项目中的用途 |
+| --- | --- | --- | --- |
+| 主控核心板 | M144Z-M4，STM32F407ZGT6 | 1 块 | 控制四路步进、夹爪 PWM 和串口 |
+| 自制扩展板 | 扩展板 7，CN1、CN3 已旋转 180° 重焊 | 1 块 | 核心板排母、驱动排线、蓝牙与舵机接口 |
+| 步进电机 | MS42CG | 4 台 | 四个关节 |
+| 双路步进驱动板 | D36AX1（D36A 系列，带风扇） | 2 块 | 每块控制两台电机，使用 STEP、DIR、EN |
+| 夹爪舵机 | 众灵科技 ZP10S | 1 台 | 通过 H1 接收 PA6 的 PWM 信号 |
+| 电源模块 | HJ-DC12 | 1 套 | 给系统各支路供电，接线前核实输出电压和电流能力 |
+| 蓝牙串口模块 | HC-05 | 1 块 | 连接 USART3，支持配置为串口下载链路 |
+| 视觉开发板 | 立创庐山派 K230 及摄像头 | 1 套 | 视觉识别端，四轴测试无需接入 |
+| 下载与调试 | MiniDAP（CMSIS-DAP）、板载 CH340 | 各 1 | 分别用于 SWD 烧录和 USB 串口控制 |
+| 线材与板上器件 | 2 根 2×5 IDC 排线、USB 数据线与供电线、排母、Type-C 母座、配置电阻和 100 nF 去耦电容 | 1 套 | 信号连接、供电与去耦 |
+| 机械件 | 底座、转台、3D 打印臂段、齿轮连杆夹爪及紧固件 | 1 套 | 支撑和传动 |
+
+主控通过自身 USB 接口单路供电，舵机从扩展板 P1 单独取电，信号共地。不要把两路 USB 的 5 V 正极接在一起。驱动板由各自的 VIN 端接入合规的动力电源，排线不向核心板回供 5 V。
+
+### 下载与控制接口
+
+| 用途 | 电脑侧 | STM32 侧 | 参数 |
+| --- | --- | --- | --- |
+| 日常烧录、调试 | MiniDAP + OpenOCD | SWDIO、SWCLK、GND | SWD |
+| 运行控制台 | 板载 CH340 的 COM 端口 | USART1，PA9 为 TX，PA10 为 RX | 115200，8N1 |
+| 蓝牙烧录 | HC-05 配对生成的传出 COM 端口 | USART3，PB10 为 TX，PB11 为 RX | 9600，8E1，系统引导模式 |
 
 **适用硬件**　扩展板 7 的 CN1 和 CN3 均已在元件面旋转 180°，并已断电核对下表。当前 `main` 直接使用复测后的固定映射。旧版 `test/stepper-d36a` 和四轴提交 `2819837` 会在上电后自动往复。前一版反焊固件只支持点动，没有 `TEST=RUN4` 标识。固件和控制台应从同一版 `main` 构建和运行。
 
@@ -54,6 +84,66 @@ AXIS1 STATUS sel=0 arm=0 en=0000 pos=0,0,0,0 left=0
 ~~~
 
 6. 退出控制台，断开全部电源并确认放电。首次验证建议按下文逐轴点动，只接 CN1 和第一块驱动板，CN3、第二块动力电源及舵机保持断开。正式联动时，在全部断电后接好 CN1、CN3 和 H1，确认共地。先启动主控，重新运行控制台并核对上面两行，再给两块驱动及舵机供电。若出现意外运动、卡滞、发热或异味，保持支架承重并立即切断执行器供电。测试中不要复位、打断点、拔主控 USB 或重新下载。
+
+## HC-05 蓝牙烧录
+
+这是 MiniDAP 的备选下载方式。利用 STM32F407 的系统存储器引导程序接收固件，无需在 `main.c` 里另写蓝牙下载程序。烧录前完成上节第 1～3 步的断电检查和编译，**全程断开步进驱动与舵机电源**。以下命令沿用项目的 9600 波特率配置，实际端口和模块固件需要现场确认。
+
+### 1. 接线与配置
+
+| HC-05 | 核心板 | 说明 |
+| --- | --- | --- |
+| TXD | PB11（USART3_RX） | 模块发送，主控接收 |
+| RXD | PB10（USART3_TX） | 主控发送，模块接收 |
+| GND | GND | 共地 |
+| VCC | 核心板对应的电源引脚 | 按所用底板的输入规格供电，串口使用 3.3 V 电平 |
+
+若模块已配置为从机、透传串口为 **9600、8 位数据、偶校验、1 位停止位（8E1）**，可跳过 AT 配置。
+
+首次配置时，将模块与 STM32 串口断开，用 3.3 V 逻辑电平的 USB 转串口工具交叉连接收发脚并共地。对支持完整 AT 模式的 HC-05，在上电前拉高 KEY，使用 **38400、8N1、CR+LF** 逐行发送以下命令。不同底板的按键和固件可能有差异。
+
+~~~text
+AT
+AT+ROLE=0
+AT+UART=9600,0,2
+AT+UART?
+~~~
+
+确认返回 `+UART:9600,0,2` 或含相同参数的应答。断电，退出 AT 模式，移除转串口工具，再按表接回核心板。若命令不支持或参数未保存，先核对模块文档，或改用 SWD 烧录。
+
+### 2. 进入系统引导模式
+
+1. 断电设置 **BOOT0 为高电平（3.3 V），BOOT1（PB2）为低电平**。只给核心板和蓝牙模块供电。让其他引导接口保持空闲。
+2. 在 Windows 配对 HC-05，找到蓝牙串口服务分配的**传出 COM 端口**。关闭占用该端口的串口助手。以下 `COM5` 仅为示例，不能用 CH340 的端口代替。
+3. 在项目根目录打开 PowerShell，确认已安装 STM32CubeProgrammer。先执行连接测试，读取芯片信息。
+
+~~~powershell
+$port = 'COM5'   # 改成实际的蓝牙传出端口
+$elf = '.\build\Debug\roboticArm.elf'
+$cli = (Get-Command STM32_Programmer_CLI.exe -ErrorAction SilentlyContinue).Source
+if (-not $cli) {
+    $cli = Get-ChildItem -Path 'C:\Program Files\STMicroelectronics', 'D:\Program Files\ST' -Recurse -Filter STM32_Programmer_CLI.exe -ErrorAction SilentlyContinue |
+        Select-Object -First 1 -ExpandProperty FullName
+}
+if (-not $cli) { throw '未找到 STM32CubeProgrammer，请将其 bin 目录加入 PATH。' }
+if (-not (Test-Path -LiteralPath $elf -PathType Leaf)) { throw '请先编译 Debug 目标 roboticArm。' }
+
+& $cli -c "port=$port" br=9600 P=EVEN
+if ($LASTEXITCODE -ne 0) { throw '蓝牙连接失败，请检查端口、BOOT 引脚与 8E1 配置。' }
+~~~
+
+### 3. 写入和校验
+
+确认上一步识别出目标芯片后，保持 BOOT 配置不变，按一次核心板复位键，使芯片重新等待串口同步。然后在**同一个 PowerShell 窗口**执行以下命令。
+
+~~~powershell
+& $cli -c "port=$port" br=9600 P=EVEN -w $elf -v
+if ($LASTEXITCODE -ne 0) { throw '下载或校验失败，保持执行器断电。' }
+~~~
+
+确认写入和校验均成功后，断电将 **BOOT0 恢复为低电平**，再给核心板上电。按上节第 5 步，用 CH340 和 `axis_console.ps1` 查询初始状态。若超时，检查蓝牙传出端口、串口奇偶校验、TX/RX、共地及 BOOT 设置。切换到 SWD 前也要先复原 BOOT0。
+
+参考资料：[ST AN2606 系统引导模式](https://www.st.com/resource/en/application_note/an2606-introduction-to-system-memory-boot-mode-stmicroelectronics.pdf) · [STM32CubeProgrammer 串口连接](https://dev.st.com/stm32cube-docs/prog/2.23.0/en/docs/markup/Uart_Connection_page.html) · [HC-05 模块说明](https://www.hc01.com/downloads/HC-05.pdf)
 
 ## 四轴与夹爪连续往返
 
@@ -118,31 +208,4 @@ AXIS1 STATUS sel=0 arm=0 en=0000 pos=0,0,0,0 left=0
 New-Item -ItemType Directory -Force -Path build | Out-Null
 gcc -std=c11 -Wall -Wextra -Werror -pedantic -ICore/Inc Core/Src/axis_id.c tests/test_axis_id.c -o build/test_axis_id.exe
 .\build\test_axis_id.exe
-~~~
-
-## 项目硬件
-
-| 部件 | 型号 |
-| --- | --- |
-| 主控 | STM32F407ZGT6 |
-| 步进电机 | MS42CG × 4 |
-| 驱动模块 | D36AX1 × 2 |
-| 舵机 | 众灵科技 ZP10S |
-| 电源模块 | HJ-DC12 |
-| 摄像头 | 立创庐山派 K230 |
-
-## 原工程蓝牙烧录备忘
-
-本次识别使用 MiniDAP 烧录和 CH340 串口控制。以下保留原项目的蓝牙下载命令，仅适用于已经配置好串口引导程序和蓝牙连接的场景。烧录期间保持驱动电源断开。按电脑实际情况替换示例中的 COM 端口。
-
-~~~powershell
-$cli = (Get-Command STM32_Programmer_CLI.exe -ErrorAction SilentlyContinue).Source
-if (-not $cli) {
-    $cli = Get-ChildItem 'D:\Program Files\ST' -Recurse -Filter STM32_Programmer_CLI.exe -ErrorAction SilentlyContinue |
-        Select-Object -First 1 -ExpandProperty FullName
-}
-$cli
-
-& $cli -c port=COM5 br=9600 P=EVEN
-& $cli -c port=COM5 br=9600 P=EVEN -w ".\build\Debug\roboticArm.elf" -v
 ~~~
